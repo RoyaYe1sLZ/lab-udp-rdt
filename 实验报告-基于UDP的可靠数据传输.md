@@ -2,8 +2,8 @@
 
 **GitHub 仓库**　[https://github.com/RoyaYe1sLZ/lab-udp-rdt](https://github.com/RoyaYe1sLZ/lab-udp-rdt)
 
-**姓名、学号**　待填写  
-**团队成员与分工**　待填写
+**姓名、学号**　李卓 202628016029023  
+**团队成员与分工**　一人成队
 
 ## 目录
 
