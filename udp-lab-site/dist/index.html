@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="动手观察 UDP 的确认、超时重传和滑动窗口，再探索 216 次真实测量。">
+  <title>UDP 链路实验室</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data.js"></script>
+  <script defer src="simulator.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#simulator">跳到交互演示</a>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><strong>UDP 链路实验室</strong></a>
+      <nav aria-label="主要导航">
+        <a href="#simulator">动态演示</a>
+        <a href="#measurements">性能实测</a>
+        <a href="#protocol">协议机制</a>
+      </nav>
+      <span class="top-tag">计算机网络实验</span>
+    </div>
+  </header>
+  <main>
+    <section class="hero container" aria-labelledby="page-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span></span> 基于 UDP 的可靠数据传输</p>
+        <h1 id="page-title">丢了包，<br>文件怎么<span class="accent">完整送达？</span></h1>
+        <p class="intro">亲手调节延迟、丢包率和发送窗口，看数据包如何穿过弱网，再用 216 次实测找到合适的窗口。</p>
+        <div class="hero-actions">
+          <a href="#simulator" class="button primary"><span aria-hidden="true">▶</span> 进入模拟器</a>
+          <a href="#measurements" class="button secondary">查看实测数据</a>
+        </div>
+      </div>
+      <aside class="hero-card" aria-labelledby="example-title">
+        <div class="card-head"><h2 id="example-title">10 MiB 文件传输</h2><span class="badge success"><i></i> 校验通过</span></div>
+        <div class="hero-figure"><strong id="hero-rate">—</strong><span>Mbps 有效吞吐量</span></div>
+        <div class="capacity" role="img" aria-label="有效吞吐量 4.81 Mbps，链路容量 10 Mbps"><span id="hero-bar"></span></div>
+        <div class="capacity-label"><span>此轮实测</span><span>10 Mbps 链路</span></div>
+        <div class="hero-facts"><div><b>20 ms</b><span>单向延迟</span></div><div><b>5%</b><span>每方向丢包</span></div><div><b>256 包</b><span>发送窗口</span></div></div>
+      </aside>
+    </section>
+
+    <section class="container section" id="simulator" aria-labelledby="sim-title">
+      <div class="section-head">
+        <div><p class="eyebrow"><span></span> 动态演示</p><h2 id="sim-title">跟着一个数据包走</h2></div>
+        <p>用 24 个分片走一遍课件流程。默认慢速播放，也可以单步观察报文和窗口变化。</p>
+      </div>
+      <div class="sim-grid">
+        <div class="sim-main panel">
+          <div class="panel-head"><h3>链路拓扑</h3><div class="legend" aria-label="报文图例">
+            <span><i class="data-dot"></i>DATA</span><span><i class="ack-dot"></i>ACK</span><span><i class="retry-dot"></i>重传</span><span><i class="loss-dot"></i>丢包</span>
+          </div></div>
+          <div class="playbar">
+            <button type="button" class="button primary" id="play"><span aria-hidden="true">▶</span> 播放</button>
+            <button type="button" class="button secondary" id="step">单步</button>
+            <button type="button" class="button text-button" id="reset">重置</button>
+            <span class="play-spacer"></span>
+            <label class="speed-label">演示速度 <select id="speed"><option value="0.25">0.25×</option><option value="0.5" selected>0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option></select></label>
+            <span class="phase" id="phase" role="status">就绪</span>
+          </div>
+          <div class="network" id="network">
+            <div class="wire"></div>
+            <div class="network-node sender"><div class="node-icon"><span class="terminal-glyph" aria-hidden="true">›_</span></div><strong>h2</strong><small>发送端</small></div>
+            <div class="network-node relay"><div class="node-icon"><span class="router-glyph" aria-hidden="true">⇄</span></div><strong>r1</strong><small>弱网转发器</small></div>
+            <div class="network-node receiver"><div class="node-icon"><span class="inbox-glyph" aria-hidden="true">⤓</span></div><strong>h1</strong><small>接收端</small></div>
+            <div class="packets" id="packets" aria-hidden="true"></div>
+            <span class="link-caption">10 Mbps · DATA / ACK 双向转发</span>
+          </div>
+          <div class="lesson">
+            <ol class="lesson-steps" id="lesson-steps" aria-label="实验过程">
+              <li>建立会话</li><li>传输数据</li><li>丢包恢复</li><li>确认完成</li>
+            </ol>
+            <div class="lesson-note" aria-live="polite"><strong id="lesson-title"></strong><p id="lesson-text"></p></div>
+            <label class="toggle lesson-toggle"><input type="checkbox" id="guide-holds" checked> 关键事件停留</label>
+          </div>
+          <div class="sim-metrics">
+            <div><span>按序交付</span><strong id="delivered">0 / 24</strong></div>
+            <div><span>链路丢包</span><strong id="drops">0</strong></div>
+            <div><span>DATA 重传</span><strong id="retries">0</strong></div>
+            <div><span>接收窗口 (rwnd)</span><strong id="credit">8 包</strong></div>
+          </div>
+          <div class="sequence-wrap"><div class="sequence-title"><h4>接收端分片</h4><div class="legend"><span><i class="delivered-dot"></i>已交付</span><span><i class="buffer-dot"></i>乱序缓存</span></div></div><div id="segments" class="segments" aria-label="各分片接收状态"></div></div>
+        </div>
+        <aside class="sim-aside panel" aria-label="仿真参数和事件">
+          <div class="panel-head"><h3>链路条件</h3></div>
+          <div class="settings">
+            <div class="chips presets" id="presets" aria-label="仿真场景">
+              <button type="button" data-preset="loss" aria-pressed="true">首包丢失</button>
+              <button type="button" data-preset="clean" aria-pressed="false">顺畅链路</button>
+              <button type="button" data-preset="queue" aria-pressed="false">队列拥堵</button>
+            </div>
+            <p id="preset-description" class="hint">固定丢弃首个 DATA，观察乱序缓存和超时重传。</p>
+            <div class="range-field"><label for="sim-delay">单向延迟</label><output id="delay-number" for="sim-delay">20 ms</output><input id="sim-delay" type="range" value="20" min="5" max="50" step="1"></div>
+            <div class="range-field"><label for="sim-loss">每方向随机丢包</label><output id="loss-number" for="sim-loss">5%</output><input id="sim-loss" type="range" value="5" min="0" max="5" step="0.1"></div>
+            <div class="select-row"><label for="sim-window">发送窗口</label><select id="sim-window"><option>1</option><option>2</option><option>4</option><option selected>8</option><option>16</option></select></div>
+            <div class="select-row"><label for="sim-receive">接收缓冲</label><select id="sim-receive"><option>4</option><option selected>8</option><option>16</option></select></div>
+            <p class="hint">仿真使用 8 包链路队列和 300 ms 重传超时。日志以模拟毫秒计时，倍速和停留用于控制观看节奏。</p>
+          </div>
+          <div class="event-pane"><div class="event-head"><h4>事件日志</h4><span id="clock">0 ms</span></div><ol id="events" class="event-log" aria-label="最新仿真事件"></ol></div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="measure-section" id="measurements" aria-labelledby="measure-title">
+      <div class="container section">
+        <div class="section-head">
+          <div><p class="eyebrow"><span></span> 性能实测</p><h2 id="measure-title">发送窗口越大越好吗？</h2></div>
+          <p>同一个 2 MiB 文件，3 种延迟 × 3 种丢包率 × 8 种窗口，每组 3 次。216 次传输均通过 MD5 校验。</p>
+        </div>
+        <div class="panel chart-panel">
+          <div class="panel-head chart-head">
+            <h3>有效吞吐量与发送窗口</h3>
+            <div class="chart-controls"><div class="chips" id="chart-delays" aria-label="选择单向延迟">
+              <button type="button" data-delay="5" aria-pressed="true">5 ms</button><button type="button" data-delay="20" aria-pressed="false">20 ms</button><button type="button" data-delay="50" aria-pressed="false">50 ms</button>
+            </div><label class="toggle"><input type="checkbox" id="show-error" checked> 显示标准差</label></div>
+          </div>
+          <div class="chart-layout">
+            <div class="chart-area">
+              <div class="chart-legend" id="chart-losses" aria-label="选择要显示的丢包曲线"></div>
+              <div class="canvas-frame"><canvas id="performance-chart" role="img" aria-label="发送窗口和有效吞吐量曲线，下方有同一组数值"></canvas></div>
+              <label class="window-select" for="inspect-window">查看窗口 <select id="inspect-window"></select> <span>包</span></label>
+            </div>
+            <div class="measurement-readout">
+              <p class="readout-title" id="readout-title">5 ms 单向延迟 · 128 包窗口</p>
+              <div id="readout"></div>
+              <p class="hint">推荐窗口取达到该条件最高平均吞吐量 95% 的最小窗口。图中空心圈标出各曲线的推荐值。</p>
+            </div>
+          </div>
+          <div class="chart-foot"><div><p id="chart-insight"></p><p class="chart-method">有效吞吐量 = 文件比特数 ÷ 数据阶段耗时。计时从首个 DATA 发出到全部 DATA 确认。</p></div><div class="downloads"><a href="matrix.csv" download>下载原始数据</a><a href="summary.csv" download>下载汇总表</a></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="container section protocol-section" id="protocol" aria-labelledby="protocol-title">
+      <div class="section-head">
+        <div><p class="eyebrow"><span></span> 协议机制</p><h2 id="protocol-title">可靠传输的四个动作</h2></div>
+        <p>从发出第一个分片，到将完整文件写入磁盘。</p>
+      </div>
+      <div class="protocol-grid">
+        <div class="panel mechanic-panel">
+          <div class="protocol-tabs chips" id="mechanic-tabs" aria-label="查看协议机制">
+            <button type="button" data-key="seq" aria-pressed="true">SEQ</button><button type="button" data-key="ack" aria-pressed="false">ACK</button><button type="button" data-key="rto" aria-pressed="false">超时重传</button><button type="button" data-key="rwnd" aria-pressed="false">接收流控</button>
+          </div>
+          <div id="mechanic" class="mechanic" aria-live="polite"></div>
+          <div class="state-sequence" aria-label="传输阶段"><span>START / START_ACK</span><span>DATA / ACK</span><span>FIN / FIN_ACK</span></div>
+        </div>
+        <div class="panel evidence">
+          <div class="panel-head"><h3>10 MiB 实测复验</h3><span class="badge success"><i></i> MD5 一致</span></div>
+          <dl id="example-metrics"></dl>
+          <div class="checksum"><span>发送与接收文件的 MD5</span><code id="md5"></code><p>原始实验同时用 cmp 核对了文件内容。</p></div>
+          <details class="reproduction">
+            <summary>按课件顺序复现</summary>
+            <ol>
+              <li>先启动 h1 接收端，再启动 r1 转发器。r1 设置 10 Mbps、单向 20 ms、每方向 5% 丢包。</li>
+              <li>在 h2 用 256 包窗口发送 10 MiB 文件，记录数据阶段耗时和重传次数。</li>
+              <li>对收发文件运行 <code>md5sum</code> 和 <code>cmp</code>，计算有效吞吐量及与 10 Mbps 的差距。</li>
+            </ol>
+          </details>
+          <a class="file-link" href="example.csv" download>下载演示记录</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer><div class="container"><strong>UDP 链路实验室</strong><span>macOS 本机回环实测 · Python RDT · IPv4 UDP</span><a href="#page-title">回到顶部</a></div></footer>
+</body>
+</html>

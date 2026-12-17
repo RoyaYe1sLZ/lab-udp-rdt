@@ -1,0 +1,10 @@
+.DS_Store
+.idea/
+.venv/
+.openai/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.pptx
+/results/AI辅助开发记录-待核对.md

@@ -1,0 +1,1146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="动手观察 UDP 的确认、超时重传和滑动窗口，再探索 216 次真实测量。">
+  <title>UDP 链路实验室</title>
+  <style>
+:root {
+  color-scheme: light;
+  --ink: #211c35;
+  --muted: #625d75;
+  --accent: #5635d4;
+  --accent-dark: #4526bd;
+  --edge: #e1dced;
+  --page: #f9f8fc;
+  --paper: #fff;
+  --dark: #211a39;
+  --data: #ad9aff;
+  --ack: #5adebf;
+  --retry: #ffbd76;
+  --loss: #ff8f9e;
+  --radius: 21px;
+  --shadow: 0 9px 27px rgba(37, 26, 69, .055);
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--page); color: var(--ink); font-size: 16px; line-height: 1.65; }
+button, select, input { font: inherit; }
+button, select, input[type="range"], input[type="checkbox"] { cursor: pointer; }
+button, a, select, input { -webkit-tap-highlight-color: transparent; }
+a { color: var(--accent-dark); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: .22em; }
+:focus-visible { outline: 3px solid #9276ed; outline-offset: 4px; }
+h1, h2, h3, h4, p, dl, dd { margin: 0; }
+h2 { font-size: clamp(1.7rem, 2.9vw, 2.5rem); line-height: 1.23; letter-spacing: -.035em; }
+h3 { font-size: 1.07rem; letter-spacing: -.02em; }
+h4 { font-size: .9rem; }
+section[id] { scroll-margin-top: 72px; }
+.container { width: min(1260px, calc(100% - 88px)); margin-inline: auto; }
+.skip { position: fixed; z-index: 10; top: .75rem; left: .75rem; padding: .6rem 1rem; background: #fff; transform: translateY(-160%); }
+.skip:focus { transform: translateY(0); }
+.topbar { position: sticky; top: 0; z-index: 5; background: #faf9fdea; backdrop-filter: blur(14px); border-bottom: 1px solid var(--edge); }
+.topbar-inner { display: flex; align-items: center; justify-content: space-between; min-height: 66px; gap: 22px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; color: var(--ink); }
+.brand-mark { display: flex; place-content: center; align-items: center; background: var(--accent); border-radius: 10px; width: 34px; height: 34px; gap: 3px; }
+.brand-mark i { width: 4px; border-radius: 3px; background: white; height: 11px; transform: rotate(22deg); }
+.brand-mark i:nth-child(2) { height: 18px; }
+.brand-mark i:last-child { height: 14px; }
+.topbar nav { display: flex; gap: clamp(14px, 3vw, 40px); }
+.topbar nav a, .top-tag { font-size: .875rem; color: var(--muted); white-space: nowrap; }
+.top-tag { color: #51446c; font-family: inherit; }
+.hero { display: grid; grid-template-columns: 1.25fr 1fr; align-items: center; gap: clamp(2rem, 6vw, 6.5rem); padding-block: clamp(2.6rem, 5.8vw, 5.3rem) 3.1rem; }
+.eyebrow { color: var(--accent-dark); font-size: .875rem; font-weight: 700; letter-spacing: .045em; display: flex; align-items: center; gap: 8px; }
+.eyebrow > span { display: inline-block; background: #8565f0; width: 13px; height: 3px; border-radius: 2px; }
+.hero h1 { margin-top: .6rem; font-size: clamp(2.3rem, 5.2vw, 4.5rem); letter-spacing: -.065em; line-height: 1.13; font-weight: 800; }
+.accent { color: var(--accent); }
+.intro { color: var(--muted); margin-top: 1.2rem; max-width: 37em; }
+.hero-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 1.6rem; }
+.button { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid transparent; padding: .5rem .95rem; border-radius: 10px; font-size: .9rem; font-weight: 700; line-height: 1.35; white-space: nowrap; transition: background .16s, border-color .16s; }
+.button:hover { text-decoration: none; }
+.button:disabled { opacity: .52; cursor: default; }
+.button.primary { background: var(--accent); color: white; }
+.button.primary:hover:not(:disabled) { background: var(--accent-dark); }
+.button.secondary { background: #fff; border-color: var(--edge); color: var(--ink); }
+.button.secondary:hover:not(:disabled), .button.text-button:hover { background: #f1edfc; }
+.button.text-button { background: transparent; color: var(--muted); }
+.hero-actions .button { min-height: 46px; padding-inline: 1.05rem; }
+.hero-card { min-width: 0; padding: clamp(1.1rem, 2.9vw, 2rem); border-radius: 26px; color: #fff; overflow: hidden; background: radial-gradient(ellipse at 100% 0%, #6446ae 0, transparent 55%), linear-gradient(140deg, #241a46, #2a2150 70%, #302454); box-shadow: 0 15px 33px #33225228; }
+.card-head, .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.card-head h2 { font-size: 1rem; font-weight: 650; letter-spacing: 0; }
+.badge { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; width: fit-content; border-radius: 999px; padding: .23rem .55rem; font-size: .81rem; font-weight: 700; }
+.badge.success { background: #ddf9ec; color: #145d49; }
+.badge i { width: 7px; height: 7px; border-radius: 50%; background: #30aa86; }
+.hero-card .badge.success { color: #a9f5df; background: #75e8cb20; }
+.hero-card .badge i { background: #74e4c4; }
+.hero-figure { display: flex; align-items: baseline; gap: 12px; margin-block: .65rem .2rem; flex-wrap: wrap; }
+.hero-figure strong { color: #fff; font-size: clamp(2.8rem, 5vw, 4.25rem); font-family: ui-monospace, monospace; letter-spacing: -.09em; line-height: 1.18; }
+.hero-figure span, .capacity-label { color: #d8cdef; font-size: .86rem; }
+.capacity { height: 9px; border-radius: 99px; background: #ffffff26; margin-top: .75rem; overflow: hidden; }
+.capacity > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #a891ff, #e3d5ff); width: 0%; }
+.capacity-label { display: flex; justify-content: space-between; gap: 8px; margin-top: .4rem; }
+.hero-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 1.25rem; padding-top: .8rem; border-top: 1px solid #ffffff28; }
+.hero-facts > div { display: grid; gap: 3px; padding-inline: .8rem; border-left: 1px solid #ffffff28; }
+.hero-facts > div:first-child { border: 0; padding-left: 0; }
+.hero-facts b { font-size: .95rem; white-space: nowrap; }
+.hero-facts span { font-size: .81rem; color: #d8cdef; }
+.section { padding-block: 1.45rem 3.9rem; }
+.section-head { display: flex; align-items: end; justify-content: space-between; gap: 16px 28px; margin-bottom: 1.15rem; }
+.section-head h2 { margin-top: .2rem; }
+.section-head > p { max-width: 30em; color: var(--muted); line-height: 1.6; }
+.panel { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--paper); min-width: 0; box-shadow: var(--shadow); }
+.sim-grid { display: grid; grid-template-columns: minmax(0, 2.15fr) minmax(270px, 1fr); gap: 16px; align-items: stretch; }
+.sim-main, .sim-aside { padding: 1.1rem; }
+.sim-main { min-width: 0; }
+.sim-main .panel-head { flex-wrap: wrap; margin-bottom: .8rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .35rem .75rem; color: var(--muted); font-size: .82rem; line-height: 1.4; }
+.legend span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend i { width: 8px; height: 8px; display: inline-block; border-radius: 3px; }
+.data-dot { background: #8f73ed; }
+.ack-dot { background: #33ac8e; }
+.retry-dot { background: #e78032; }
+.loss-dot { background: #de5975; }
+.delivered-dot { background: #6dd6ad; }
+.buffer-dot { background: #f5bb6a; }
+.network { isolation: isolate; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); position: relative; align-items: start; min-height: 225px; padding-top: 43px; border-radius: 15px; background-color: var(--dark); background-image: radial-gradient(ellipse at 50% 19%, #59448388, transparent 65%), radial-gradient(circle at 1px 1px, #fff2 1px, transparent 0); background-size: auto, 19px 19px; color: #fff; overflow: hidden; }
+.wire { position: absolute; top: 73px; left: 16.66%; right: 16.66%; height: 0; border-top: 2px dashed #a894d591; }
+.network-node { display: grid; place-items: center; gap: 2px; z-index: 2; user-select: none; white-space: nowrap; }
+.node-icon { display: grid; place-items: center; width: 59px; height: 59px; margin-bottom: 5px; border-radius: 15px; border: 1px solid #a391c98c; background: #392d59; color: #ddd0ff; box-shadow: 0 6px 16px #1d153e80; }
+.relay .node-icon { background: #583daa; color: #fff; border-color: #a387ff; }
+.receiver .node-icon { background: #284e53; color: #b6f8e7; border-color: #5bcfb59c; }
+.node-icon span { font-size: 1.8rem; line-height: 1; }
+.terminal-glyph { font-family: ui-monospace, monospace; font-weight: 800; }
+.network-node strong { font-family: ui-monospace, monospace; font-size: 1.04rem; }
+.network-node small { color: #ddd2f4; font-size: .78rem; }
+.link-caption { position: absolute; right: .8rem; bottom: .65rem; left: .8rem; text-align: center; color: #c4b7e0; font-family: ui-monospace, monospace; font-size: .79rem; }
+.packets { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.packet { position: absolute; top: 0; opacity: 0; display: grid; min-width: 26px; height: 21px; place-items: center; padding: 0 .25rem; border-radius: 5px; color: #281644; background: var(--data); font: 700 .74rem/1 ui-monospace, monospace; transform: translate(-50%, -50%); box-shadow: 0 0 10px #d8bfff5a; white-space: nowrap; }
+.packet.ack { background: var(--ack); color: #113c30; }
+.packet.retry { background: var(--retry); color: #51250e; }
+.packet.loss { background: var(--loss); color: #581929; }
+.lesson { margin-top: .75rem; padding: .65rem .7rem; border: 1px solid #e6def6; border-radius: 11px; background: #faf8ff; }
+.lesson-steps { display: flex; flex-wrap: wrap; list-style: none; gap: .2rem .4rem; margin: 0 0 .42rem; padding: 0; }
+.lesson-steps li { color: var(--muted); border-radius: 6px; padding: .15rem .4rem; font-size: .875rem; line-height: 1.4; }
+.lesson-steps li[aria-current="step"] { background: #ede4ff; color: #4622a9; font-weight: 740; }
+.lesson-note { display: grid; gap: .12rem; min-height: 3.45rem; }
+.lesson-note strong { color: #3b2676; font-size: .95rem; }
+.lesson-note p { color: var(--muted); font-size: .9rem; line-height: 1.5; }
+.lesson .lesson-toggle { width: fit-content; margin-top: .35rem; font-size: .82rem; }
+.sim-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding-block: .85rem .65rem; }
+.sim-metrics > div { display: grid; gap: 1px; padding: .58rem .65rem; border-radius: 10px; background: #f5f2fc; }
+.sim-metrics span { color: var(--muted); font-size: .79rem; }
+.sim-metrics strong { font: 700 1.15rem/1.45 ui-monospace, monospace; letter-spacing: -.04em; }
+.sequence-title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; margin: .35rem 0 .48rem; }
+.segments { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
+.segment { min-width: 0; text-align: center; border-radius: 4px; border: 1px solid #e7e2f1; background: #f8f6fc; color: #625d75; padding: 3px 0; font: .77rem/1.3 ui-monospace, monospace; }
+.segment.ready { color: #0b573e; border-color: #a4ddc7; background: #d7f6e8; }
+.segment.buffered { color: #674113; border-color: #ebc290; background: #ffebcb; }
+.playbar { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin-bottom: .75rem; }
+.play-spacer { flex: 1; }
+.speed-label, .phase { white-space: nowrap; color: var(--muted); font-size: .83rem; }
+.speed-label select { margin-left: .15rem; }
+.phase { border-radius: 6px; padding: .3rem .47rem; background: #ede7fd; color: #4a2aa4; font-weight: 700; }
+.phase[data-phase="complete"] { background: #dbf6e9; color: #1a684d; }
+.phase[data-phase="failed"] { background: #fde6eb; color: #961f3c; }
+.sim-aside { display: flex; flex-direction: column; }
+.settings { display: grid; gap: 9px; margin-top: .75rem; }
+.chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.chips button { border: 1px solid var(--edge); border-radius: 8px; background: #fff; color: var(--muted); font-size: .875rem; padding: .33rem .56rem; line-height: 1.42; }
+.chips button:hover { border-color: #ae99ef; }
+.chips button[aria-pressed="true"] { color: #4622b2; border-color: #c1b0f7; background: #eee8ff; font-weight: 700; }
+.hint { color: var(--muted); font-size: .84rem; line-height: 1.55; }
+.range-field, .select-row { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; align-items: center; }
+.range-field label, .select-row label { font-size: .88rem; font-weight: 630; }
+.range-field output, .event-head span { color: var(--accent-dark); font: 700 .85rem/1.4 ui-monospace, monospace; }
+.range-field input { grid-column: 1 / -1; margin: 0; width: 100%; height: 21px; accent-color: var(--accent); }
+select { appearance: none; border: 1px solid var(--edge); border-radius: 7px; background: linear-gradient(45deg, transparent 50%, #625782 50%) calc(100% - 11px) 54% / 5px 5px no-repeat, linear-gradient(135deg, #625782 50%, transparent 50%) calc(100% - 6px) 54% / 5px 5px no-repeat, #fff; color: var(--ink); padding: .2rem 1.36rem .2rem .48rem; font-size: .86rem; min-height: 29px; }
+.event-pane { border-top: 1px solid #ede9f5; margin-top: .8rem; padding-top: .65rem; min-height: 104px; }
+.event-head { display: flex; align-items: center; justify-content: space-between; }
+.event-log { height: 174px; overflow: auto; margin: .4rem 0 0; padding-left: 0; list-style: none; }
+.event-log li { display: grid; grid-template-columns: 3rem 1fr; gap: .42rem; align-items: baseline; padding: .23rem 0; border-bottom: 1px solid #f1edf6; font-size: .84rem; }
+.event-log time { color: #675880; font-family: ui-monospace, monospace; font-size: .75rem; }
+.event-log li[data-type="loss"] .event-text { color: #9b2e4a; }
+.event-log li[data-type="retry"] .event-text { color: #8f4c15; }
+.event-log li[data-type="success"] .event-text { color: #11634b; }
+.measure-section { background: #f0ecf8; border-block: 1px solid #eae3f4; }
+.measure-section .section { padding-top: 2.7rem; padding-bottom: 3.0rem; }
+.chart-panel { padding: 1.1rem 1.2rem; }
+.chart-controls { display: flex; flex-wrap: wrap; gap: .5rem .8rem; align-items: center; }
+.toggle, .window-select { display: flex; gap: 5px; align-items: center; color: var(--muted); font-size: .875rem; white-space: nowrap; }
+.toggle input { accent-color: var(--accent); }
+.chart-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(245px, 1fr); gap: 1.2rem; margin-top: .9rem; }
+.chart-area, .canvas-frame { min-width: 0; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: .4rem .9rem; margin-bottom: .2rem; }
+.chart-legend label { color: var(--muted); display: flex; gap: 4px; align-items: center; font-size: .85rem; cursor: pointer; white-space: nowrap; }
+.chart-legend input { accent-color: var(--series); }
+.canvas-frame { height: clamp(260px, 31vw, 360px); }
+canvas { width: 100%; height: 100%; display: block; touch-action: pan-y; }
+.window-select { justify-content: center; margin: .1rem 0 .45rem; }
+.measurement-readout { padding: .9rem; background: #faf8fe; border: 1px solid #ede7f8; border-radius: 12px; align-self: stretch; }
+.readout-title { color: var(--ink); font-size: .95rem; font-weight: 750; margin-bottom: .4rem; }
+.series-row { padding: .67rem 0; border-top: 1px solid #ebe5f6; }
+.series-row header { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.series-name { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.series-name i { width: 9px; height: 9px; background: var(--series); border-radius: 3px; flex-shrink: 0; }
+.series-row strong { font: 700 1.06rem/1.4 ui-monospace, monospace; white-space: nowrap; }
+.series-row p { color: var(--muted); font-size: .83rem; padding-top: .17rem; }
+.readout-title + div + .hint { border-top: 1px solid #ebe5f6; padding-top: .6rem; }
+.chart-foot { display: flex; justify-content: space-between; align-items: center; gap: .7rem 1rem; border-top: 1px solid #ede9f5; margin-top: .6rem; padding-top: .8rem; }
+.chart-foot p { color: var(--ink); font-size: .9rem; }
+.chart-foot .chart-method { color: var(--muted); font-size: .84rem; margin-top: .2rem; }
+.downloads { display: flex; gap: .7rem; flex-wrap: wrap; flex-shrink: 0; }
+.downloads a, .file-link { font-size: .89rem; font-weight: 690; }
+.protocol-section { padding-top: 2.8rem; padding-bottom: 3rem; }
+.protocol-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+.mechanic-panel, .evidence { padding: 1.1rem 1.2rem; min-width: 0; }
+.mechanic { min-height: 135px; padding-block: 1rem; }
+.mechanic h3 { font-size: 1.25rem; margin-bottom: .38rem; }
+.mechanic p { color: var(--muted); }
+.mechanic code { display: inline-block; border-radius: 7px; color: #4b3298; background: #f3effc; font-size: .85rem; padding: .32rem .5rem; margin-top: .6rem; max-width: 100%; overflow-wrap: anywhere; }
+.state-sequence { display: flex; flex-wrap: wrap; gap: 5px; padding-top: .65rem; border-top: 1px solid #eee9f6; }
+.state-sequence span { font: .73rem/1.3 ui-monospace, monospace; color: var(--muted); background: #f5f2fb; border-radius: 5px; padding: .3rem .46rem; }
+.evidence dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: .72rem; gap: .45rem; }
+.evidence dt { color: var(--muted); font-size: .8rem; }
+.evidence dd { font: 700 clamp(.89rem, 1.4vw, 1.15rem)/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+.checksum { background: #f4f1fb; padding: .55rem .65rem; border-radius: 8px; margin-bottom: .6rem; overflow-wrap: anywhere; }
+.checksum span, .checksum p { color: var(--muted); font-size: .8rem; }
+.checksum code { display: block; font-weight: 700; line-height: 1.55; font-size: .83rem; }
+.reproduction { padding: .45rem 0 .65rem; font-size: .88rem; }
+.reproduction summary { color: var(--accent-dark); font-weight: 700; cursor: pointer; }
+.reproduction ol { margin: .4rem 0 0; padding-left: 1.3rem; color: var(--muted); }
+.reproduction li + li { margin-top: .25rem; }
+footer { border-top: 1px solid var(--edge); font-size: .86rem; color: var(--muted); padding-block: .9rem; }
+footer > div { display: flex; gap: .4rem 1rem; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+footer strong { color: var(--ink); }
+@media (max-width: 1020px) {
+  .container { width: min(930px, calc(100% - 44px)); }
+  .hero { gap: 2rem; }
+  .sim-grid { grid-template-columns: minmax(0, 1.75fr) minmax(270px, 1fr); }
+  .sim-main, .sim-aside { padding: .85rem; }
+  .sim-metrics { gap: 5px; }
+  .sim-metrics > div { padding-inline: .38rem; }
+}
+@media (max-width: 780px) {
+  .top-tag { display: none; }
+  .section-head { display: grid; gap: .55rem; }
+  .hero { grid-template-columns: 1fr; padding-block: 2.1rem 2rem; gap: 1.35rem; }
+  .hero h1 { font-size: clamp(2.35rem, 8vw, 3.8rem); }
+  .hero-card { max-width: 520px; }
+  .section { padding-bottom: 2.6rem; }
+  .sim-grid, .chart-layout, .protocol-grid { grid-template-columns: 1fr; }
+  .network { min-height: 200px; }
+  .chart-head, .chart-foot { flex-wrap: wrap; }
+  .chart-layout { gap: .65rem; }
+  .measurement-readout { order: 1; }
+}
+@media (max-width: 460px) {
+  .container { width: calc(100% - 24px); }
+  .topbar-inner { gap: 7px; min-height: 57px; }
+  .brand { gap: 6px; font-size: .85rem; }
+  .brand-mark { width: 25px; height: 25px; border-radius: 7px; }
+  .brand-mark i { width: 3px; }
+  .topbar nav { gap: 8px; }
+  .topbar nav a { font-size: .78rem; }
+  .hero-facts > div { padding-inline: .48rem; }
+  .sim-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sim-main, .sim-aside, .chart-panel, .mechanic-panel, .evidence { padding: .72rem; }
+  .playbar { gap: .35rem; }
+  .playbar button { padding-inline: .65rem; }
+  .play-spacer { display: none; }
+  .legend { gap: .25rem .45rem; }
+  .topbar nav a:nth-child(3) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; }
+}
+
+</style>
+</head>
+<body>
+  <a class="skip" href="#simulator">跳到交互演示</a>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><strong>UDP 链路实验室</strong></a>
+      <nav aria-label="主要导航">
+        <a href="#simulator">动态演示</a>
+        <a href="#measurements">性能实测</a>
+        <a href="#protocol">协议机制</a>
+      </nav>
+      <span class="top-tag">计算机网络实验</span>
+    </div>
+  </header>
+  <main>
+    <section class="hero container" aria-labelledby="page-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span></span> 基于 UDP 的可靠数据传输</p>
+        <h1 id="page-title">丢了包，<br>文件怎么<span class="accent">完整送达？</span></h1>
+        <p class="intro">亲手调节延迟、丢包率和发送窗口，看数据包如何穿过弱网，再用 216 次实测找到合适的窗口。</p>
+        <div class="hero-actions">
+          <a href="#simulator" class="button primary"><span aria-hidden="true">▶</span> 进入模拟器</a>
+          <a href="#measurements" class="button secondary">查看实测数据</a>
+        </div>
+      </div>
+      <aside class="hero-card" aria-labelledby="example-title">
+        <div class="card-head"><h2 id="example-title">10 MiB 文件传输</h2><span class="badge success"><i></i> 校验通过</span></div>
+        <div class="hero-figure"><strong id="hero-rate">—</strong><span>Mbps 有效吞吐量</span></div>
+        <div class="capacity" role="img" aria-label="有效吞吐量 4.81 Mbps，链路容量 10 Mbps"><span id="hero-bar"></span></div>
+        <div class="capacity-label"><span>此轮实测</span><span>10 Mbps 链路</span></div>
+        <div class="hero-facts"><div><b>20 ms</b><span>单向延迟</span></div><div><b>5%</b><span>每方向丢包</span></div><div><b>256 包</b><span>发送窗口</span></div></div>
+      </aside>
+    </section>
+
+    <section class="container section" id="simulator" aria-labelledby="sim-title">
+      <div class="section-head">
+        <div><p class="eyebrow"><span></span> 动态演示</p><h2 id="sim-title">跟着一个数据包走</h2></div>
+        <p>用 24 个分片走一遍课件流程。默认慢速播放，也可以单步观察报文和窗口变化。</p>
+      </div>
+      <div class="sim-grid">
+        <div class="sim-main panel">
+          <div class="panel-head"><h3>链路拓扑</h3><div class="legend" aria-label="报文图例">
+            <span><i class="data-dot"></i>DATA</span><span><i class="ack-dot"></i>ACK</span><span><i class="retry-dot"></i>重传</span><span><i class="loss-dot"></i>丢包</span>
+          </div></div>
+          <div class="playbar">
+            <button type="button" class="button primary" id="play"><span aria-hidden="true">▶</span> 播放</button>
+            <button type="button" class="button secondary" id="step">单步</button>
+            <button type="button" class="button text-button" id="reset">重置</button>
+            <span class="play-spacer"></span>
+            <label class="speed-label">演示速度 <select id="speed"><option value="0.25">0.25×</option><option value="0.5" selected>0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option></select></label>
+            <span class="phase" id="phase" role="status">就绪</span>
+          </div>
+          <div class="network" id="network">
+            <div class="wire"></div>
+            <div class="network-node sender"><div class="node-icon"><span class="terminal-glyph" aria-hidden="true">›_</span></div><strong>h2</strong><small>发送端</small></div>
+            <div class="network-node relay"><div class="node-icon"><span class="router-glyph" aria-hidden="true">⇄</span></div><strong>r1</strong><small>弱网转发器</small></div>
+            <div class="network-node receiver"><div class="node-icon"><span class="inbox-glyph" aria-hidden="true">⤓</span></div><strong>h1</strong><small>接收端</small></div>
+            <div class="packets" id="packets" aria-hidden="true"></div>
+            <span class="link-caption">10 Mbps · DATA / ACK 双向转发</span>
+          </div>
+          <div class="lesson">
+            <ol class="lesson-steps" id="lesson-steps" aria-label="实验过程">
+              <li>建立会话</li><li>传输数据</li><li>丢包恢复</li><li>确认完成</li>
+            </ol>
+            <div class="lesson-note" aria-live="polite"><strong id="lesson-title"></strong><p id="lesson-text"></p></div>
+            <label class="toggle lesson-toggle"><input type="checkbox" id="guide-holds" checked> 关键事件停留</label>
+          </div>
+          <div class="sim-metrics">
+            <div><span>按序交付</span><strong id="delivered">0 / 24</strong></div>
+            <div><span>链路丢包</span><strong id="drops">0</strong></div>
+            <div><span>DATA 重传</span><strong id="retries">0</strong></div>
+            <div><span>接收窗口 (rwnd)</span><strong id="credit">8 包</strong></div>
+          </div>
+          <div class="sequence-wrap"><div class="sequence-title"><h4>接收端分片</h4><div class="legend"><span><i class="delivered-dot"></i>已交付</span><span><i class="buffer-dot"></i>乱序缓存</span></div></div><div id="segments" class="segments" aria-label="各分片接收状态"></div></div>
+        </div>
+        <aside class="sim-aside panel" aria-label="仿真参数和事件">
+          <div class="panel-head"><h3>链路条件</h3></div>
+          <div class="settings">
+            <div class="chips presets" id="presets" aria-label="仿真场景">
+              <button type="button" data-preset="loss" aria-pressed="true">首包丢失</button>
+              <button type="button" data-preset="clean" aria-pressed="false">顺畅链路</button>
+              <button type="button" data-preset="queue" aria-pressed="false">队列拥堵</button>
+            </div>
+            <p id="preset-description" class="hint">固定丢弃首个 DATA，观察乱序缓存和超时重传。</p>
+            <div class="range-field"><label for="sim-delay">单向延迟</label><output id="delay-number" for="sim-delay">20 ms</output><input id="sim-delay" type="range" value="20" min="5" max="50" step="1"></div>
+            <div class="range-field"><label for="sim-loss">每方向随机丢包</label><output id="loss-number" for="sim-loss">5%</output><input id="sim-loss" type="range" value="5" min="0" max="5" step="0.1"></div>
+            <div class="select-row"><label for="sim-window">发送窗口</label><select id="sim-window"><option>1</option><option>2</option><option>4</option><option selected>8</option><option>16</option></select></div>
+            <div class="select-row"><label for="sim-receive">接收缓冲</label><select id="sim-receive"><option>4</option><option selected>8</option><option>16</option></select></div>
+            <p class="hint">仿真使用 8 包链路队列和 300 ms 重传超时。日志以模拟毫秒计时，倍速和停留用于控制观看节奏。</p>
+          </div>
+          <div class="event-pane"><div class="event-head"><h4>事件日志</h4><span id="clock">0 ms</span></div><ol id="events" class="event-log" aria-label="最新仿真事件"></ol></div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="measure-section" id="measurements" aria-labelledby="measure-title">
+      <div class="container section">
+        <div class="section-head">
+          <div><p class="eyebrow"><span></span> 性能实测</p><h2 id="measure-title">发送窗口越大越好吗？</h2></div>
+          <p>同一个 2 MiB 文件，3 种延迟 × 3 种丢包率 × 8 种窗口，每组 3 次。216 次传输均通过 MD5 校验。</p>
+        </div>
+        <div class="panel chart-panel">
+          <div class="panel-head chart-head">
+            <h3>有效吞吐量与发送窗口</h3>
+            <div class="chart-controls"><div class="chips" id="chart-delays" aria-label="选择单向延迟">
+              <button type="button" data-delay="5" aria-pressed="true">5 ms</button><button type="button" data-delay="20" aria-pressed="false">20 ms</button><button type="button" data-delay="50" aria-pressed="false">50 ms</button>
+            </div><label class="toggle"><input type="checkbox" id="show-error" checked> 显示标准差</label></div>
+          </div>
+          <div class="chart-layout">
+            <div class="chart-area">
+              <div class="chart-legend" id="chart-losses" aria-label="选择要显示的丢包曲线"></div>
+              <div class="canvas-frame"><canvas id="performance-chart" role="img" aria-label="发送窗口和有效吞吐量曲线，下方有同一组数值"></canvas></div>
+              <label class="window-select" for="inspect-window">查看窗口 <select id="inspect-window"></select> <span>包</span></label>
+            </div>
+            <div class="measurement-readout">
+              <p class="readout-title" id="readout-title">5 ms 单向延迟 · 128 包窗口</p>
+              <div id="readout"></div>
+              <p class="hint">推荐窗口取达到该条件最高平均吞吐量 95% 的最小窗口。图中空心圈标出各曲线的推荐值。</p>
+            </div>
+          </div>
+          <div class="chart-foot"><div><p id="chart-insight"></p><p class="chart-method">有效吞吐量 = 文件比特数 ÷ 数据阶段耗时。计时从首个 DATA 发出到全部 DATA 确认。</p></div><div class="downloads"><a href="matrix.csv" download>下载原始数据</a><a href="summary.csv" download>下载汇总表</a></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="container section protocol-section" id="protocol" aria-labelledby="protocol-title">
+      <div class="section-head">
+        <div><p class="eyebrow"><span></span> 协议机制</p><h2 id="protocol-title">可靠传输的四个动作</h2></div>
+        <p>从发出第一个分片，到将完整文件写入磁盘。</p>
+      </div>
+      <div class="protocol-grid">
+        <div class="panel mechanic-panel">
+          <div class="protocol-tabs chips" id="mechanic-tabs" aria-label="查看协议机制">
+            <button type="button" data-key="seq" aria-pressed="true">SEQ</button><button type="button" data-key="ack" aria-pressed="false">ACK</button><button type="button" data-key="rto" aria-pressed="false">超时重传</button><button type="button" data-key="rwnd" aria-pressed="false">接收流控</button>
+          </div>
+          <div id="mechanic" class="mechanic" aria-live="polite"></div>
+          <div class="state-sequence" aria-label="传输阶段"><span>START / START_ACK</span><span>DATA / ACK</span><span>FIN / FIN_ACK</span></div>
+        </div>
+        <div class="panel evidence">
+          <div class="panel-head"><h3>10 MiB 实测复验</h3><span class="badge success"><i></i> MD5 一致</span></div>
+          <dl id="example-metrics"></dl>
+          <div class="checksum"><span>发送与接收文件的 MD5</span><code id="md5"></code><p>原始实验同时用 cmp 核对了文件内容。</p></div>
+          <details class="reproduction">
+            <summary>按课件顺序复现</summary>
+            <ol>
+              <li>先启动 h1 接收端，再启动 r1 转发器。r1 设置 10 Mbps、单向 20 ms、每方向 5% 丢包。</li>
+              <li>在 h2 用 256 包窗口发送 10 MiB 文件，记录数据阶段耗时和重传次数。</li>
+              <li>对收发文件运行 <code>md5sum</code> 和 <code>cmp</code>，计算有效吞吐量及与 10 Mbps 的差距。</li>
+            </ol>
+          </details>
+          <a class="file-link" href="example.csv" download>下载演示记录</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer><div class="container"><strong>UDP 链路实验室</strong><span>macOS 本机回环实测 · Python RDT · IPv4 UDP</span><a href="#page-title">回到顶部</a></div></footer>
+<script>
+globalThis.UDP_LAB_DATA = {"summary":[{"delay_ms":5.0,"loss_pct":0.1,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.908648109704997,"stdev_mbps":0.325709914418774,"mean_retransmissions":2.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":0.1,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.4695387922584215,"stdev_mbps":1.055516580518032,"mean_retransmissions":2.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":0.1,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":7.490419899004869,"stdev_mbps":1.9435580874961682,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":0.1,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":7.651567797558016,"stdev_mbps":1.8075484249628473,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":0.1,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":8.001305819145104,"stdev_mbps":1.4966791807919515,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":0.1,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":8.749590239194594,"stdev_mbps":0.8981455707318411,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":true},{"delay_ms":5.0,"loss_pct":0.1,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":7.901984265767427,"stdev_mbps":0.15614931397943677,"mean_retransmissions":531.3333333333334,"mean_queue_drops":528.3333333333334,"recommended":false},{"delay_ms":5.0,"loss_pct":0.1,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":6.466746850631292,"stdev_mbps":0.5494924047122065,"mean_retransmissions":1591.6666666666667,"mean_queue_drops":1589.6666666666667,"recommended":false},{"delay_ms":5.0,"loss_pct":1.0,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.510668492867735,"stdev_mbps":0.08200781720445298,"mean_retransmissions":20.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":1.0,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.0123058170046715,"stdev_mbps":0.10758820839878548,"mean_retransmissions":21.666666666666668,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":1.0,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.501811821424718,"stdev_mbps":0.2185274146911119,"mean_retransmissions":23.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":1.0,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.9509025923522936,"stdev_mbps":0.267154669757826,"mean_retransmissions":23.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":1.0,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":3.960977904686927,"stdev_mbps":0.22021400389357915,"mean_retransmissions":25.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":1.0,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.845948424043014,"stdev_mbps":0.5742183852007556,"mean_retransmissions":27.666666666666668,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":1.0,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":6.674655689769798,"stdev_mbps":0.5986884760150906,"mean_retransmissions":557.6666666666666,"mean_queue_drops":526.3333333333334,"recommended":true},{"delay_ms":5.0,"loss_pct":1.0,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.788964520612058,"stdev_mbps":0.2621652198318055,"mean_retransmissions":1694.6666666666667,"mean_queue_drops":1661.6666666666667,"recommended":false},{"delay_ms":5.0,"loss_pct":5.0,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.5357796069678195,"stdev_mbps":0.062364656632777404,"mean_retransmissions":109.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":5.0,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.6776969526070492,"stdev_mbps":0.058900718629944525,"mean_retransmissions":118.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":5.0,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.8852487229721694,"stdev_mbps":0.0626990074370635,"mean_retransmissions":127.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":5.0,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.373481652523756,"stdev_mbps":0.05010125941587447,"mean_retransmissions":130.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":5.0,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.263349573728215,"stdev_mbps":0.048989422823974574,"mean_retransmissions":146.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":5.0,"loss_pct":5.0,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":3.413959345962051,"stdev_mbps":0.2160719462769156,"mean_retransmissions":159.66666666666666,"mean_queue_drops":0.3333333333333333,"recommended":false},{"delay_ms":5.0,"loss_pct":5.0,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.407506613672527,"stdev_mbps":0.4786526799908299,"mean_retransmissions":886.3333333333334,"mean_queue_drops":722.0,"recommended":true},{"delay_ms":5.0,"loss_pct":5.0,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.115045117247714,"stdev_mbps":0.34628510582977595,"mean_retransmissions":2723.3333333333335,"mean_queue_drops":2555.0,"recommended":false},{"delay_ms":20.0,"loss_pct":0.1,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.8664639487863669,"stdev_mbps":0.02395387085223886,"mean_retransmissions":2.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":0.1,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.6840311790440174,"stdev_mbps":0.09537301831038061,"mean_retransmissions":2.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":0.1,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":3.200721751896813,"stdev_mbps":0.3480353226151262,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":0.1,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.9130533587340945,"stdev_mbps":1.2566315343692156,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":0.1,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":7.582962580627895,"stdev_mbps":1.7116922406684862,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":0.1,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":8.246261365857432,"stdev_mbps":1.1591632915713959,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":true},{"delay_ms":20.0,"loss_pct":0.1,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":8.353488259104168,"stdev_mbps":0.7161720353074417,"mean_retransmissions":406.0,"mean_queue_drops":403.3333333333333,"recommended":false},{"delay_ms":20.0,"loss_pct":0.1,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":6.111997932449533,"stdev_mbps":0.4546762081087831,"mean_retransmissions":1594.0,"mean_queue_drops":1591.3333333333333,"recommended":false},{"delay_ms":20.0,"loss_pct":1.0,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.6868014577133491,"stdev_mbps":0.017025953807875662,"mean_retransmissions":20.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":1.0,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.1236070505533622,"stdev_mbps":0.029103824134224014,"mean_retransmissions":21.666666666666668,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":1.0,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.7498173032288054,"stdev_mbps":0.10451488369151916,"mean_retransmissions":23.666666666666668,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":1.0,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.495109761859341,"stdev_mbps":0.20203596738098484,"mean_retransmissions":26.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":1.0,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":3.488000036924799,"stdev_mbps":0.24093954095165412,"mean_retransmissions":28.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":1.0,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.11433187716566,"stdev_mbps":0.6806349181062952,"mean_retransmissions":29.666666666666668,"mean_queue_drops":0.6666666666666666,"recommended":false},{"delay_ms":20.0,"loss_pct":1.0,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.811274255257779,"stdev_mbps":0.3414086237591312,"mean_retransmissions":569.3333333333334,"mean_queue_drops":536.0,"recommended":true},{"delay_ms":20.0,"loss_pct":1.0,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.523894205340044,"stdev_mbps":0.1791810913460346,"mean_retransmissions":1795.6666666666667,"mean_queue_drops":1762.0,"recommended":false},{"delay_ms":20.0,"loss_pct":5.0,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.3794305568213665,"stdev_mbps":0.0299509535048106,"mean_retransmissions":109.66666666666667,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":5.0,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.546314470155781,"stdev_mbps":0.03866191967725548,"mean_retransmissions":117.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":5.0,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.7658984598503786,"stdev_mbps":0.057049793528592255,"mean_retransmissions":129.33333333333334,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":5.0,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.2423973101957375,"stdev_mbps":0.05025090839384991,"mean_retransmissions":132.66666666666666,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":5.0,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.014422311139728,"stdev_mbps":0.006913254720906484,"mean_retransmissions":148.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":5.0,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":3.0350405311645168,"stdev_mbps":0.3250719160783278,"mean_retransmissions":159.33333333333334,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":20.0,"loss_pct":5.0,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.565898000775342,"stdev_mbps":0.2775625727844983,"mean_retransmissions":702.0,"mean_queue_drops":538.6666666666666,"recommended":true},{"delay_ms":20.0,"loss_pct":5.0,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.320920511086608,"stdev_mbps":0.16068745157149816,"mean_retransmissions":2261.3333333333335,"mean_queue_drops":2099.6666666666665,"recommended":false},{"delay_ms":50.0,"loss_pct":0.1,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.3680454766471752,"stdev_mbps":0.004185488538704654,"mean_retransmissions":2.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":0.1,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.725546322272274,"stdev_mbps":0.018409312261293827,"mean_retransmissions":2.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":0.1,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.4162763095965192,"stdev_mbps":0.0642101140100685,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":0.1,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.7033757927645756,"stdev_mbps":0.24148149131447672,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":0.1,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.944449857319211,"stdev_mbps":0.7604383938493677,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":0.1,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":7.436630927002956,"stdev_mbps":1.5565020012944013,"mean_retransmissions":2.3333333333333335,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":0.1,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":7.948582123583992,"stdev_mbps":0.8938467629480825,"mean_retransmissions":319.0,"mean_queue_drops":316.0,"recommended":true},{"delay_ms":50.0,"loss_pct":0.1,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.624828822171876,"stdev_mbps":0.5592960661408288,"mean_retransmissions":1744.0,"mean_queue_drops":1741.6666666666667,"recommended":false},{"delay_ms":50.0,"loss_pct":1.0,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.33288500640529195,"stdev_mbps":0.003889363321674775,"mean_retransmissions":20.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":1.0,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.6080248897405173,"stdev_mbps":0.007100704376203904,"mean_retransmissions":21.666666666666668,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":1.0,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.0595599215802338,"stdev_mbps":0.034530084253146874,"mean_retransmissions":24.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":1.0,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.721478305738607,"stdev_mbps":0.08129481175044595,"mean_retransmissions":26.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":1.0,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.7498822087878905,"stdev_mbps":0.15475919853083583,"mean_retransmissions":28.666666666666668,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":1.0,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.389003570581265,"stdev_mbps":0.564997341690142,"mean_retransmissions":28.333333333333332,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":1.0,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.513620066505437,"stdev_mbps":0.40751533928136546,"mean_retransmissions":469.6666666666667,"mean_queue_drops":435.6666666666667,"recommended":true},{"delay_ms":50.0,"loss_pct":1.0,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":5.139007902103729,"stdev_mbps":0.16355433749898424,"mean_retransmissions":1635.3333333333333,"mean_queue_drops":1601.3333333333333,"recommended":false},{"delay_ms":50.0,"loss_pct":5.0,"send_window":4.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.24243866770649025,"stdev_mbps":0.011650912781277457,"mean_retransmissions":110.0,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":5.0,"send_window":8.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.3944555018871313,"stdev_mbps":0.0191049875074699,"mean_retransmissions":117.66666666666667,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":5.0,"send_window":16.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":0.614468199807925,"stdev_mbps":0.03079931236665333,"mean_retransmissions":127.66666666666667,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":5.0,"send_window":32.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.0274373234928713,"stdev_mbps":0.03229681966292095,"mean_retransmissions":132.33333333333334,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":5.0,"send_window":64.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":1.71655050554624,"stdev_mbps":0.004793398710693563,"mean_retransmissions":147.33333333333334,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":5.0,"send_window":128.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":2.694750243633117,"stdev_mbps":0.17864586936328397,"mean_retransmissions":159.66666666666666,"mean_queue_drops":0.0,"recommended":false},{"delay_ms":50.0,"loss_pct":5.0,"send_window":256.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.167995774545561,"stdev_mbps":0.29407465273682104,"mean_retransmissions":565.3333333333334,"mean_queue_drops":399.3333333333333,"recommended":true},{"delay_ms":50.0,"loss_pct":5.0,"send_window":512.0,"successful_runs":3.0,"failed_runs":0.0,"mean_goodput_mbps":4.126550531518034,"stdev_mbps":0.14253764072067374,"mean_retransmissions":1802.6666666666667,"mean_queue_drops":1632.6666666666667,"recommended":false}],"example":{"goodput_mbps":"4.811677590601968","gap_mbps":"5.188322409398032","data_seconds":"17.433853041991824","data_retransmissions":"3603","source_md5":"6f9872b75dd5e4878461e4bab5b2076e","received_md5":"6f9872b75dd5e4878461e4bab5b2076e","file_bytes":"10485760","rate_mbps":"10","delay_ms":"20","loss_pct":"5","send_window":"256"}};
+
+</script>
+<script>
+(function () {
+  'use strict';
+
+  const TOTAL = 24;
+  const RTO = 300;
+  const ATTEMPTS = 30;
+  const QUEUE = 8;
+  const BYTES = { START: 49, START_ACK: 45, DATA: 1245, ACK: 61, FIN: 41, FIN_ACK: 41 };
+
+  function seededRandom(seed) {
+    let value = seed >>> 0;
+    return () => {
+      value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+      return value / 4294967296;
+    };
+  }
+
+  class Transfer {
+    constructor(options) {
+      this.options = options;
+      this.time = 0;
+      this.total = TOTAL;
+      this.phase = 'idle';
+      this.events = [];
+      this.log = [];
+      this.cue = { kind: 'ready' };
+      this.seenCues = new Set();
+      this.visuals = [];
+      this.pending = new Map();
+      this.buffer = new Set();
+      this.sendBase = 0;
+      this.next = 0;
+      this.received = 0;
+      this.credit = 0;
+      this.ackVersion = 0;
+      this.lastAck = 0;
+      this.retries = 0;
+      this.losses = { random: 0, queue: 0, forced: 0 };
+      this.forcedDrop = options.forceFirst;
+      this.receiverReady = false;
+      this.directions = {
+        forward: { queue: [], random: seededRandom(optionSeed(options)) },
+        reverse: { queue: [], random: seededRandom(optionSeed(options) ^ 0x9e3779b9) },
+      };
+      this.logEvent('就绪。可以播放或单步执行。');
+    }
+
+    logEvent(text, type = '') {
+      this.log.unshift({ at: this.time, text, type });
+      if (this.log.length > 100) this.log.pop();
+    }
+
+    explain(kind, details = {}) {
+      if (this.seenCues.has(kind)) return;
+      this.seenCues.add(kind);
+      this.cue = { kind, ...details };
+    }
+
+    schedule(at, action) {
+      const event = { at, action };
+      const index = this.events.findIndex(other => other.at > at);
+      if (index === -1) this.events.push(event);
+      else this.events.splice(index, 0, event);
+    }
+
+    start() {
+      if (this.phase !== 'idle') return;
+      this.phase = 'start';
+      this.explain('start');
+      this.control('START', 'start', 1);
+    }
+
+    step() {
+      if (!this.active) return;
+      const event = this.events.shift();
+      if (!event) return;
+      this.time = event.at;
+      event.action();
+    }
+
+    advance(time, stopAtCue = false) {
+      const cue = this.cue;
+      while (this.active && this.events[0] && this.events[0].at <= time) {
+        this.step();
+        if (stopAtCue && this.cue !== cue) break;
+      }
+      if (this.active && (!stopAtCue || this.cue === cue)) this.time = time;
+      this.visuals = this.visuals.filter(packet => packet.hide >= this.time);
+    }
+
+    get active() {
+      return ['start', 'data', 'finish'].includes(this.phase);
+    }
+
+    get rwnd() {
+      return Math.min(this.options.receiveWindow - this.buffer.size, TOTAL - this.received);
+    }
+
+    control(kind, phase, attempt) {
+      if (this.phase !== phase) return;
+      if (attempt > ATTEMPTS) {
+        this.fail(kind);
+        return;
+      }
+      this.logEvent(`${attempt > 1 ? '重发' : '发送'} ${kind}`, attempt > 1 ? 'retry' : '');
+      this.send({ kind, retry: attempt > 1 });
+      this.schedule(this.time + RTO, () => this.control(kind, phase, attempt + 1));
+    }
+
+    send(packet, direction = 'forward') {
+      const channel = this.directions[direction];
+      while (channel.queue.length && channel.queue[0] <= this.time) channel.queue.shift();
+      const accepted = channel.queue.length < QUEUE;
+      const lineEnd = Math.max(this.time, channel.queue.at(-1) ?? this.time) + BYTES[packet.kind] * 8 / 10000;
+      let cause = '';
+      if (!accepted) {
+        cause = 'queue';
+      } else {
+        channel.queue.push(lineEnd);
+        if (this.forcedDrop && packet.kind === 'DATA' && packet.seq === 0) {
+          this.forcedDrop = false;
+          cause = 'forced';
+        } else if (channel.random() < this.options.loss / 100) {
+          cause = 'random';
+        }
+      }
+
+      const end = cause ? Math.max(this.time, accepted ? lineEnd : this.time) : lineEnd + this.options.delay;
+      this.visuals.push({
+        ...packet, direction, cause, start: this.time, end,
+        hide: cause ? end + 24 : end,
+      });
+      if (cause) {
+        this.schedule(end, () => {
+          this.losses[cause] += 1;
+          const label = packet.kind + (packet.seq === undefined ? '' : ' ' + packet.seq);
+          const reasons = { queue: '队列满', forced: '场景设定', random: '随机丢包' };
+          this.logEvent(`${label} 丢失（${reasons[cause]}）`, 'loss');
+          this.explain(this.phase === 'data' ? 'loss' : 'control-loss', {
+            label, reason: reasons[cause], phase: this.phase,
+          });
+        });
+      } else {
+        this.schedule(end, () => this.deliver(packet));
+      }
+    }
+
+    deliver(packet) {
+      switch (packet.kind) {
+        case 'START':
+          this.receiverReady = true;
+          this.send({ kind: 'START_ACK', credit: this.rwnd }, 'reverse');
+          break;
+        case 'START_ACK':
+          if (this.phase === 'start') {
+            this.phase = 'data';
+            this.credit = packet.credit;
+            this.logEvent(`握手完成，初始接收窗口 ${this.credit} 包`);
+            this.explain('handshake', { credit: this.credit });
+            this.fillWindow();
+          }
+          break;
+        case 'DATA':
+          if (this.receiverReady && this.phase !== 'complete') this.receiveData(packet.seq);
+          break;
+        case 'ACK':
+          if (this.phase === 'data') this.receiveAck(packet);
+          break;
+        case 'FIN':
+          if (this.received === TOTAL) this.send({ kind: 'FIN_ACK' }, 'reverse');
+          break;
+        case 'FIN_ACK':
+          if (this.phase === 'finish') {
+            this.phase = 'complete';
+            this.logEvent('FIN 已确认，24 个分片按序交付。', 'success');
+            this.explain('complete');
+          }
+          break;
+      }
+    }
+
+    fillWindow() {
+      const limit = Math.min(TOTAL, this.sendBase + this.options.sendWindow, this.sendBase + this.credit);
+      while (this.next < limit) this.sendData(this.next++, 1);
+    }
+
+    sendData(seq, attempt) {
+      if (attempt > ATTEMPTS) {
+        this.fail(`DATA ${seq}`);
+        return;
+      }
+      if (attempt > 1) {
+        this.retries += 1;
+        this.logEvent(`DATA ${seq} 超时，选择重传`, 'retry');
+        this.explain('retry', { seq });
+      }
+      this.pending.set(seq, attempt);
+      this.send({ kind: 'DATA', seq, retry: attempt > 1 });
+      this.schedule(this.time + RTO, () => {
+        if (this.phase === 'data' && this.pending.get(seq) === attempt) this.sendData(seq, attempt + 1);
+      });
+    }
+
+    receiveData(seq) {
+      let confirmed = null;
+      const before = this.rwnd;
+      if (seq < this.received || this.buffer.has(seq)) {
+        confirmed = seq;
+        this.logEvent(`重复 DATA ${seq}，再次回复 ACK`);
+      } else if (seq < this.received + this.options.receiveWindow) {
+        confirmed = seq;
+        this.buffer.add(seq);
+        if (seq !== this.received) {
+          this.logEvent(`DATA ${seq} 提前到达，暂存等待 SEQ ${this.received}`);
+          this.explain('buffer', { seq, next: this.received, credit: this.rwnd });
+        }
+        while (this.buffer.delete(this.received)) this.received += 1;
+        if (this.rwnd > before) {
+          this.logEvent(`缺口补齐，接收窗口恢复到 ${this.rwnd} 包`, 'success');
+          this.explain('recovery', { credit: this.rwnd });
+        }
+      }
+      this.send({ kind: 'ACK', seq: confirmed ?? undefined,
+        base: this.received, credit: this.rwnd, version: ++this.ackVersion }, 'reverse');
+    }
+
+    receiveAck(ack) {
+      if (ack.version > this.lastAck && ack.base >= this.sendBase) {
+        for (let seq = this.sendBase; seq < ack.base; seq++) this.pending.delete(seq);
+        const moved = ack.base > this.sendBase;
+        this.sendBase = ack.base;
+        this.credit = ack.credit;
+        this.lastAck = ack.version;
+        if (moved) this.logEvent(`累计 ACK 推进到 ${ack.base}，通告窗口 ${ack.credit} 包`);
+        if (moved && this.sendBase < TOTAL) this.explain('ack', { base: ack.base, credit: ack.credit });
+      }
+      if (ack.seq !== undefined) this.pending.delete(ack.seq);
+      if (this.sendBase === TOTAL) {
+        this.phase = 'finish';
+        this.explain('finish');
+        this.control('FIN', 'finish', 1);
+      } else {
+        this.fillWindow();
+      }
+    }
+
+    fail(label) {
+      this.phase = 'failed';
+      this.logEvent(`${label} 达到重试上限`, 'loss');
+      this.explain('failed', { label });
+    }
+  }
+
+  function optionSeed(options) {
+    return options.seed ?? 7;
+  }
+
+  globalThis.UDPTransfer = Transfer;
+}());
+
+</script>
+<script>
+(function () {
+  'use strict';
+
+  const get = id => document.getElementById(id);
+  const setText = (id, value) => { if (get(id).textContent !== String(value)) get(id).textContent = value; };
+  const number = (value, places = 2) => Number(value).toFixed(places);
+  const group = new Intl.NumberFormat('zh-CN');
+  const { summary, example } = globalThis.UDP_LAB_DATA;
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  setText('hero-rate', number(example.goodput_mbps));
+  get('hero-bar').style.width = (100 * example.goodput_mbps / example.rate_mbps) + '%';
+  setText('md5', example.source_md5);
+  const demo = [
+    ['数据阶段耗时', number(example.data_seconds) + ' 秒'],
+    ['数据分片重传', group.format(example.data_retransmissions) + ' 次'],
+    ['距链路上限', number(example.gap_mbps) + ' Mbps'],
+  ];
+  get('example-metrics').replaceChildren(...demo.map(([label, value]) => {
+    const node = element('div');
+    node.append(element('dt', label), element('dd', value));
+    return node;
+  }));
+
+  const settings = { delay: get('sim-delay'), loss: get('sim-loss'), sendWindow: get('sim-window'), receiveWindow: get('sim-receive') };
+  const presetOptions = {
+    loss: { delay: 20, loss: 5, sendWindow: 8, receiveWindow: 8, forceFirst: true,
+      description: '固定丢弃首个 DATA，观察乱序缓存和超时重传。' },
+    clean: { delay: 5, loss: 0, sendWindow: 8, receiveWindow: 16, forceFirst: false,
+      description: '观察无丢包时窗口如何随累计 ACK 持续推进。' },
+    queue: { delay: 20, loss: 0, sendWindow: 16, receiveWindow: 16, forceFirst: false,
+      description: '16 包发送窗口遇到 8 包链路队列，观察突发分片溢出。' },
+  };
+  const phaseNames = { idle: '就绪', start: '建立会话', data: '发送数据', finish: '等待 FIN_ACK', complete: '传输完成', failed: '重试已耗尽' };
+  const packetLayer = get('packets');
+  const visible = new Map();
+  const segmentNodes = Array.from({ length: 24 }, (_, index) => element('span', index, 'segment'));
+  get('segments').append(...segmentNodes);
+  let preset = 'loss';
+  let model;
+  let playing = false;
+  let frame = 0;
+  let stamp = null;
+  let lastLog;
+  let shownCue;
+  let lessonStage = 0;
+  let holdRemaining = 0;
+  const guideHolds = get('guide-holds');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const lessons = {
+    ready: () => [0, '拓扑就绪', 'h2 发送文件，r1 模拟 10 Mbps 弱网链路，h1 按序接收。先播放或单步建立会话。'],
+    start: () => [0, 'h2 发出 START', 'START 携带文件长度。h1 准备接收并用 START_ACK 通告初始窗口。'],
+    handshake: ({ credit }) => [1, '握手完成，开始发送分片', `h1 通告初始窗口 ${credit} 包。h2 用 SEQ 编号，并在窗口允许时连续发出 DATA。`],
+    ack: ({ base, credit }) => [1, 'ACK 推进发送窗口', `接收端下一个期望的 SEQ 是 ${base}，通告窗口为 ${credit} 包。发送端可以继续发送新分片。`],
+    loss: ({ label, reason }) => [2, `${label} 丢失`, `此次丢包来自${reason}。接下来看后续分片能否提前到达，以及发送端何时重传。`],
+    'control-loss': ({ label, reason, phase }) => [phase === 'start' ? 0 : 3, `${label} 丢失`, `此次丢包来自${reason}。控制报文会在确认超时后重试。`],
+    buffer: ({ seq, next, credit }) => [2, `SEQ ${seq} 提前到达`, `h1 缓存这个分片，继续等待 SEQ ${next}。当前通告窗口缩到 ${credit} 包。`],
+    retry: ({ seq }) => [2, `h2 重传 DATA ${seq}`, '等待 300 ms 仍未收到确认，h2 选择重传这个分片。'],
+    recovery: ({ credit }) => [2, '缺口补齐，接收窗口恢复', `h1 将连续分片按序交付并释放缓存，通告窗口恢复到 ${credit} 包。`],
+    finish: () => [3, 'h2 发出 FIN', '所有 DATA 已确认。h1 核对文件长度并回复 FIN_ACK，结束这次传输。'],
+    complete: () => [3, '24 个分片已按序交付', '教学仿真到此结束。实测演示用 md5sum 和 cmp 核对了 10 MiB 收发文件。'],
+    failed: ({ label }) => [3, '重试次数已用尽', `${label} 仍未得到确认，当前传输退出。`],
+  };
+
+  function renderLesson() {
+    if (shownCue === model.cue) return;
+    shownCue = model.cue;
+    const [stage, title, detail] = lessons[shownCue.kind](shownCue);
+    lessonStage = Math.max(lessonStage, stage);
+    setText('lesson-title', title);
+    setText('lesson-text', detail);
+    [...get('lesson-steps').children].forEach((item, index) => {
+      if (index === lessonStage) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+  }
+
+  function cueHold() {
+    if (!guideHolds.checked) return 0;
+    if (model.cue.kind === 'start') return 850;
+    return 1550;
+  }
+
+  function refreshButtons() {
+    const ended = ['complete', 'failed'].includes(model.phase);
+    const play = get('play');
+    play.disabled = ended;
+    play.replaceChildren(element('span', playing ? 'Ⅱ' : '▶'), document.createTextNode(playing ? ' 暂停' : ' 播放'));
+    play.firstChild.setAttribute('aria-hidden', 'true');
+    get('step').disabled = playing || ended;
+    setText('phase', phaseNames[model.phase]);
+    get('phase').dataset.phase = model.phase;
+  }
+
+  function renderPackets() {
+    const show = model.visuals.filter(packet => packet.start <= model.time && packet.hide >= model.time);
+    const active = new Set(show);
+    for (const [packet, node] of visible) {
+      if (!active.has(packet)) {
+        node.remove();
+        visible.delete(packet);
+      }
+    }
+    for (const packet of show) {
+      const progress = Math.min(1, (model.time - packet.start) / Math.max(.05, packet.end - packet.start));
+      const isLost = Boolean(packet.cause) && (progress >= 1 || packet.start === packet.end);
+      const kind = packet.kind;
+      const forward = packet.direction === 'forward';
+      let node = visible.get(packet);
+      if (!node) {
+        node = element('span', undefined, 'packet');
+        packetLayer.append(node);
+        visible.set(packet, node);
+      }
+      node.className = 'packet' + (isLost ? ' loss' : packet.retry ? ' retry' : forward ? '' : ' ack');
+      node.textContent = isLost ? (kind === 'DATA' ? 'D' + packet.seq + ' 丢失' : kind + ' 丢失')
+        : kind === 'DATA' ? 'D' + packet.seq : kind;
+      const from = forward ? 19 : 81;
+      const to = packet.cause ? 50 : forward ? 81 : 19;
+      const position = isLost ? 50 : reduceMotion.matches ? to : from + (to - from) * progress;
+      node.style.left = position + '%';
+      node.style.top = (forward ? 65 - ((packet.seq ?? 0) % 3) * 9 : 84 + ((packet.seq ?? 0) % 3) * 8) + 'px';
+      node.style.opacity = isLost ? String(.92 - .55 * (model.time - packet.end) / 24) : '1';
+    }
+  }
+
+  function render() {
+    setText('delivered', model.received + ' / ' + model.total);
+    setText('drops', Object.values(model.losses).reduce((total, value) => total + value, 0));
+    setText('retries', model.retries);
+    setText('credit', model.rwnd + ' 包');
+    setText('clock', Math.floor(model.time) + ' ms');
+    renderLesson();
+    if (get('phase').dataset.phase !== model.phase) refreshButtons();
+    segmentNodes.forEach((node, index) => {
+      const delivered = index < model.received;
+      const buffered = model.buffer.has(index);
+      const state = delivered ? '已交付' : buffered ? '乱序缓存' : '等待';
+      const style = 'segment' + (delivered ? ' ready' : buffered ? ' buffered' : '');
+      if (node.className !== style || !node.title) {
+        node.className = style;
+        node.title = 'SEQ ' + index + ' · ' + state;
+        node.setAttribute('aria-label', node.title);
+      }
+    });
+    if (lastLog !== model.log[0]) {
+      lastLog = model.log[0];
+      get('events').replaceChildren(...model.log.map(item => {
+        const line = element('li');
+        line.dataset.type = item.type;
+        line.append(element('time', Math.floor(item.at) + ' ms'), element('span', item.text, 'event-text'));
+        return line;
+      }));
+      get('events').scrollTop = 0;
+    }
+    renderPackets();
+  }
+
+  function stop() {
+    playing = false;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    stamp = null;
+    if (model) refreshButtons();
+  }
+
+  function newTransfer() {
+    stop();
+    lessonStage = 0;
+    holdRemaining = 0;
+    const options = Object.fromEntries(Object.entries(settings).map(([name, field]) => [name, Number(field.value)]));
+    model = new UDPTransfer({ ...options, forceFirst: preset === 'loss', seed: 7 });
+    setText('delay-number', options.delay + ' ms');
+    setText('loss-number', options.loss + '%');
+    setText('preset-description', presetOptions[preset]?.description ?? '自定义双向链路参数。播放后可查看最新事件。');
+    get('presets').querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', button.dataset.preset === preset));
+    refreshButtons();
+    render();
+  }
+
+  function tick(now) {
+    if (!playing) return;
+    if (stamp !== null) {
+      const elapsed = Math.min(now - stamp, 70);
+      if (holdRemaining > 0 && guideHolds.checked) {
+        holdRemaining = Math.max(0, holdRemaining - elapsed);
+      } else {
+        const cue = model.cue;
+        const speed = Number(get('speed').value);
+        const next = model.events[0]?.at ?? model.time;
+        const hasPacket = model.visuals.some(packet => packet.hide > model.time);
+        // Cross long idle timer intervals faster while preserving every scheduled event.
+        const rate = !hasPacket && next - model.time > 45 ? .24 : .05;
+        model.advance(model.time + elapsed * rate * speed, guideHolds.checked);
+        if (cue !== model.cue && model.active) holdRemaining = cueHold();
+      }
+    }
+    stamp = now;
+    if (!model.active) stop();
+    render();
+    if (playing) frame = requestAnimationFrame(tick);
+  }
+
+  get('play').addEventListener('click', () => {
+    if (playing) {
+      stop();
+      return;
+    }
+    if (model.phase === 'idle') {
+      model.start();
+      holdRemaining = cueHold();
+    }
+    if (!model.active) return;
+    playing = true;
+    refreshButtons();
+    render();
+    frame = requestAnimationFrame(tick);
+  });
+  get('step').addEventListener('click', () => {
+    holdRemaining = 0;
+    if (model.phase === 'idle') model.start();
+    else model.step();
+    model.visuals = model.visuals.filter(packet => packet.hide >= model.time);
+    render();
+  });
+  get('reset').addEventListener('click', newTransfer);
+  guideHolds.addEventListener('change', () => { if (!guideHolds.checked) holdRemaining = 0; });
+  get('presets').addEventListener('click', event => {
+    const button = event.target.closest('button[data-preset]');
+    if (!button) return;
+    preset = button.dataset.preset;
+    for (const [key, input] of Object.entries(settings)) input.value = presetOptions[preset][key];
+    newTransfer();
+  });
+  for (const input of Object.values(settings)) {
+    input.addEventListener('input', () => {
+      preset = null;
+      newTransfer();
+    });
+  }
+  newTransfer();
+
+  const lossSeries = [
+    { loss: .1, color: '#6541d9', shape: 'circle' },
+    { loss: 1, color: '#007761', shape: 'square' },
+    { loss: 5, color: '#b63f57', shape: 'triangle' },
+  ];
+  const windows = [...new Set(summary.map(item => item.send_window))].sort((a, b) => a - b);
+  const byCondition = new Map(summary.map(item => [key(item.delay_ms, item.loss_pct, item.send_window), item]));
+  const recommendations = new Map(summary.filter(item => item.recommended).map(item => [key(item.delay_ms, item.loss_pct), item.send_window]));
+  const chart = get('performance-chart');
+  const ctx = chart.getContext('2d');
+  const selectedLoss = new Set(lossSeries.map(series => series.loss));
+  const windowSelect = get('inspect-window');
+  let delay = 5;
+  let focusWindow = 128;
+  let plotBounds;
+  windows.forEach(value => {
+    const option = element('option', value);
+    option.value = value;
+    windowSelect.append(option);
+  });
+  windowSelect.value = focusWindow;
+
+  function key(...values) {
+    return values.join('/');
+  }
+
+  function lookup(latency, loss, window) {
+    return byCondition.get(key(latency, loss, window));
+  }
+
+  for (const series of lossSeries) {
+    const label = element('label');
+    label.style.setProperty('--series', series.color);
+    const checkbox = element('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = true;
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selectedLoss.add(series.loss);
+      else selectedLoss.delete(series.loss);
+      redraw();
+    });
+    label.append(checkbox, document.createTextNode(series.loss + '% 丢包'));
+    get('chart-losses').append(label);
+  }
+
+  function makeShape(shape, x, y) {
+    ctx.beginPath();
+    if (shape === 'circle') ctx.arc(x, y, 4.1, 0, Math.PI * 2);
+    if (shape === 'square') ctx.rect(x - 3.7, y - 3.7, 7.4, 7.4);
+    if (shape === 'triangle') {
+      ctx.moveTo(x, y - 4.7);
+      ctx.lineTo(x + 4.7, y + 3.7);
+      ctx.lineTo(x - 4.7, y + 3.7);
+      ctx.closePath();
+    }
+    ctx.fill();
+  }
+
+  function draw() {
+    if (!ctx) return;
+    const width = chart.clientWidth;
+    const height = chart.clientHeight;
+    if (!width || !height) return;
+    const scale = Math.min(devicePixelRatio || 1, 2);
+    chart.width = Math.round(width * scale);
+    chart.height = Math.round(height * scale);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const left = 37, right = width - 17, top = 30, bottom = height - 33;
+    plotBounds = { left, right };
+    const x = i => left + (right - left) * i / (windows.length - 1);
+    const y = value => bottom - (bottom - top) * value / 10;
+    const focused = x(windows.indexOf(focusWindow));
+    ctx.fillStyle = '#eee8ff';
+    ctx.fillRect(focused - 7, top, 14, bottom - top);
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    for (let rate = 0; rate <= 10; rate += 2) {
+      const py = y(rate);
+      ctx.strokeStyle = rate === 10 ? '#a9a1b8' : '#e6e1ef';
+      ctx.lineWidth = 1;
+      ctx.setLineDash(rate === 10 ? [5, 5] : []);
+      ctx.beginPath();
+      ctx.moveTo(left, py);
+      ctx.lineTo(right, py);
+      ctx.stroke();
+      ctx.fillStyle = '#625d75';
+      ctx.fillText(String(rate), left - 7, py);
+    }
+    ctx.setLineDash([]);
+    ctx.textAlign = 'left';
+    ctx.fillText('Mbps', left, 11);
+    ctx.textAlign = 'center';
+    windows.forEach((size, index) => {
+      ctx.fillStyle = size === focusWindow ? '#4c2ac3' : '#625d75';
+      ctx.fillText(String(size), x(index), bottom + 15);
+    });
+    if (selectedLoss.size === 0) {
+      ctx.fillStyle = '#625d75';
+      ctx.fillText('请选择至少一条丢包曲线', (left + right) / 2, (top + bottom) / 2);
+    }
+
+    for (const series of lossSeries.filter(item => selectedLoss.has(item.loss))) {
+      const points = windows.map(value => lookup(delay, series.loss, value));
+      ctx.beginPath();
+      points.forEach((point, i) => i ? ctx.lineTo(x(i), y(point.mean_goodput_mbps)) : ctx.moveTo(x(i), y(point.mean_goodput_mbps)));
+      ctx.strokeStyle = series.color;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = series.color;
+      points.forEach((point, i) => {
+        const px = x(i), py = y(point.mean_goodput_mbps);
+        if (get('show-error').checked) {
+          const lo = y(point.mean_goodput_mbps - point.stdev_mbps);
+          const hi = y(point.mean_goodput_mbps + point.stdev_mbps);
+          ctx.globalAlpha = .55;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(px, lo); ctx.lineTo(px, hi);
+          ctx.moveTo(px - 3, lo); ctx.lineTo(px + 3, lo);
+          ctx.moveTo(px - 3, hi); ctx.lineTo(px + 3, hi);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        makeShape(series.shape, px, py);
+        if (point.recommended) {
+          ctx.lineWidth = 1.7;
+          ctx.beginPath();
+          ctx.arc(px, py, 8.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      });
+    }
+  }
+
+  function redraw() {
+    draw();
+    setText('readout-title', delay + ' ms 单向延迟 · ' + focusWindow + ' 包窗口');
+    get('readout').replaceChildren(...lossSeries.map(series => {
+      const data = lookup(delay, series.loss, focusWindow);
+      const row = element('div', undefined, 'series-row');
+      row.style.setProperty('--series', series.color);
+      const head = element('header');
+      const name = element('span', undefined, 'series-name');
+      name.append(element('i'), document.createTextNode(series.loss + '% 丢包'));
+      head.append(name, element('strong', number(data.mean_goodput_mbps) + ' Mbps'));
+      row.append(head,
+        element('p', '标准差 ' + number(data.stdev_mbps) + ' Mbps · 推荐 ' + recommendations.get(key(delay, series.loss)) + ' 包'),
+        element('p', '平均 ' + number(data.mean_retransmissions, 1) + ' 次重传，' + number(data.mean_queue_drops, 1) + ' 次队列丢包'));
+      return row;
+    }));
+    const loss = .1;
+    const a = lookup(delay, loss, 256);
+    const b = lookup(delay, loss, 512);
+    setText('chart-insight', delay + ' ms、0.1% 丢包时，窗口从 256 增至 512 包，有效吞吐量由 '
+      + number(a.mean_goodput_mbps) + ' 降至 ' + number(b.mean_goodput_mbps) + ' Mbps。');
+  }
+
+  get('chart-delays').addEventListener('click', event => {
+    const button = event.target.closest('button[data-delay]');
+    if (!button) return;
+    delay = Number(button.dataset.delay);
+    focusWindow = recommendations.get(key(delay, .1));
+    windowSelect.value = focusWindow;
+    get('chart-delays').querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed', item === button));
+    redraw();
+  });
+  get('show-error').addEventListener('change', draw);
+  windowSelect.addEventListener('change', () => {
+    focusWindow = Number(windowSelect.value);
+    redraw();
+  });
+  chart.addEventListener('click', event => {
+    if (!plotBounds) return;
+    const relative = (event.offsetX - plotBounds.left) / (plotBounds.right - plotBounds.left);
+    const index = Math.max(0, Math.min(windows.length - 1, Math.round(relative * (windows.length - 1))));
+    focusWindow = windows[index];
+    windowSelect.value = focusWindow;
+    redraw();
+  });
+  new ResizeObserver(draw).observe(chart.parentElement);
+  redraw();
+
+  const mechanics = {
+    seq: ['按编号重组文件', '接收端暂存提前到达的分片，只有从当前期望的 SEQ 开始连续到达的片段才写入文件。', 'SEQ 1、2 先到 → 缓存 → SEQ 0 到达 → 按 0、1、2 写入'],
+    ack: ['一次 ACK 提供两种确认', '单包确认让发送端停止该分片的重传计时。累计确认给出接收端下一个期望的 SEQ，用于推进发送窗口。', 'ACK(单包 SEQ = 2，下一期望 SEQ = 0)'],
+    rto: ['超时后重传缺失分片', '每个等待确认的分片各自计时。300 ms 内未收到相应确认时，发送端重新发送该分片。', '等待 ACK 300 ms → 选择重传'],
+    rwnd: ['按接收缓冲调整发送额度', '乱序缓存占用接收空间时，接收端在 ACK 中通告更小的窗口。缺口补齐、缓存释放后，可继续接收更多分片。', '可发上界 = 累计确认号 + min(发送窗口, 通告窗口)'],
+  };
+  function showMechanic(key) {
+    const [title, detail, diagram] = mechanics[key];
+    get('mechanic').replaceChildren(element('h3', title), element('p', detail), element('code', diagram));
+  }
+  get('mechanic-tabs').addEventListener('click', event => {
+    const button = event.target.closest('button[data-key]');
+    if (!button) return;
+    get('mechanic-tabs').querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed', item === button));
+    showMechanic(button.dataset.key);
+  });
+  showMechanic('seq');
+}());
+
+</script>
+<script>
+
+  const files = {"matrix.csv":"case,delay_ms,loss_pct,send_window,receive_window,seed,jobs,rate_mbps,queue_packets,payload_bytes,rto_ms,file_bytes,source_md5,received_md5,status,error,data_seconds,goodput_mbps,gap_mbps,data_retransmissions,start_retransmissions,fin_retransmissions,credit_stalls,duplicates,out_of_order,outside_window,credit_min,credit_increases,forward_random_drops,reverse_random_drops,forward_queue_drops,reverse_queue_drops,forward_offered,reverse_offered,forward_wire_bytes,reverse_wire_bytes,forward_peak_queue,reverse_peak_queue,fault_drops,fault_delays,fault_duplicates,mean_send_lag_ms,max_send_lag_ms\nmatrix,5,0.1,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.750970041990513,9.581669359075706,0.4183306409242942,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,64,3,0,0,0,0.05281584133790738,0.658458\nmatrix,20,0.1,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.781017792003695,9.420015945559511,0.5799840544404891,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,64,1,0,0,0,0.052050644939965696,1.03455\nmatrix,5,0.1,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.1462924579973333,7.816835929086066,2.183164070913934,3,0,0,0,1,126,0,1,2,2,3,0,0,1753,1751,2179637,106775,64,1,0,0,0,0.056573930551586174,1.3237\nmatrix,50,0.1,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.779363874986302,6.036351033771238,3.963648966228762,4,0,0,0,0,437,0,57,2,4,2,0,0,1754,1750,2180882,106714,128,2,0,0,0,0.06228299914236707,1.042966\nmatrix,20,1.0,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.763765500014415,2.480455006898782,7.519544993101218,25,0,0,0,5,481,0,1,13,20,17,0,0,1775,1755,2207027,107019,32,2,0,0,0,0.09462265931863728,1.03595\nmatrix,5,0.1,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.7511200000008103,9.580848828174105,0.4191511718258951,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,128,2,0,0,0,0.05436008347627216,1.354208\nmatrix,20,5.0,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.425317790999543,3.092393228620258,6.907606771379742,146,0,0,0,55,1530,0,28,37,91,75,0,0,1896,1805,2357672,110069,128,5,0,0,0,0.09026162489391797,3.837416\nmatrix,5,5.0,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,7.2786390830005985,2.3049935308900684,7.695006469109932,137,0,0,0,43,1473,0,1,59,94,78,0,0,1887,1793,2346467,109337,64,1,0,0,0,0.07301208922462943,0.777875\nmatrix,5,0.1,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.752721916011069,9.572092324937898,0.4279076750621016,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,16,4,0,0,0,0.07249229674099486,3.351917\nmatrix,5,1.0,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,10.885305625008186,1.5412719291459842,8.458728070854015,20,0,0,0,0,56,0,1,14,20,17,0,0,1770,1750,2200802,106714,4,2,0,0,0,0.15534768418030434,2.754659\nmatrix,50,5.0,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,16.289299875003053,1.0299531673393578,8.970046832660643,147,0,0,0,35,1320,0,1,71,112,80,0,0,1897,1785,2358917,108849,33,2,0,0,0,0.16398845816618912,2.974866\nmatrix,5,5.0,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.3227378749870695,3.881155065422556,6.118844934577444,912,0,0,0,70,1666,0,19,39,116,81,726,0,2662,1820,2407472,110984,128,2,0,0,0,0.0653930601292498,0.804367\nmatrix,5,0.1,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.4852386669954285,2.58698513061398,7.41301486938602,4,0,0,0,0,12,0,1,2,4,2,0,0,1754,1750,2180882,106714,4,3,0,0,0,0.20464601257861637,22.1392\nmatrix,50,5.0,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.136788917006925,4.055613263472663,5.944386736527337,602,0,1,0,65,1648,0,34,32,95,82,442,0,2353,1816,2375143,110720,128,4,0,0,0,0.12131360394366197,9.402075\nmatrix,50,1.0,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.386327375017572,2.6270522970103514,7.372947702989649,27,0,0,0,7,748,0,1,14,20,17,0,0,1777,1757,2209517,107141,64,2,0,0,0,0.10532500371747212,1.968533\nmatrix,20,1.0,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,14.610471874999348,1.1483007628732558,8.851699237126745,20,0,0,0,2,118,0,1,9,18,22,0,0,1770,1752,2200802,106836,8,4,0,0,0,0.24156101091326823,21.872033\nmatrix,20,5.0,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,33.43893079200643,0.5017270469667825,9.498272953033217,132,0,0,0,20,484,0,1,67,112,80,0,0,1882,1770,2340242,107934,9,4,0,0,0,0.27785924682080926,16.574083\nmatrix,20,0.1,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,18.842931791994488,0.8903718479269708,9.109628152073029,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,4,4,0,0,0,0.3717895360205832,17.874458\nmatrix,5,5.0,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,19.09343712500413,0.8786901954928332,9.121309804507167,123,0,0,0,29,830,0,5,60,94,78,0,0,1873,1779,2329037,108483,16,8,0,0,0,0.12088479051724138,23.653792\nmatrix,20,5.0,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,8.359411750017898,2.006985240314796,7.993014759685204,139,0,0,0,49,1342,0,11,57,90,75,0,0,1889,1799,2348957,109703,64,2,0,0,0,0.09802665001419245,1.102\nmatrix,20,5.0,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,14.120252333988901,1.1881668686341755,8.811833131365825,127,0,0,0,33,1236,0,9,51,94,78,0,0,1877,1783,2334017,108727,32,3,0,0,0,0.1411984813646789,6.342075\nmatrix,5,5.0,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,7.593658582976786,2.2093719142984134,7.790628085701586,167,0,0,0,53,1534,0,4,66,114,80,0,0,1917,1803,2383817,109947,64,3,0,0,0,0.08235726091888826,1.803033\nmatrix,50,5.0,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.762420874991221,1.7185507790366685,8.281449220963331,167,0,0,0,53,1549,0,4,66,114,80,0,0,1917,1803,2383817,109947,64,2,0,0,0,0.14834581849120818,5.890325\nmatrix,5,1.0,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.733056208002381,2.491768296848602,7.508231703151398,23,0,0,0,3,252,0,1,14,20,17,0,0,1773,1753,2204537,106897,16,2,0,0,0,0.06550622728575523,1.679458\nmatrix,20,1.0,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.039742583991028,1.855939573955533,8.144060426044467,21,0,0,0,3,237,0,1,9,18,22,0,0,1771,1753,2202047,106897,16,2,0,0,0,0.16375949052812858,1.843209\nmatrix,20,5.0,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,21.851804208010435,0.7677725756782046,9.232227424321795,126,0,0,0,32,808,0,8,57,94,78,0,0,1876,1782,2332772,108666,17,2,0,0,0,0.209219620195066,2.185325\nmatrix,50,5.0,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,73.10599679200095,0.22949165234329608,9.770508347656705,127,0,0,0,15,250,0,1,65,112,80,0,0,1877,1765,2334017,107629,6,4,0,0,0,0.40020227246376816,15.325417\nmatrix,50,1.0,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,50.18650191600318,0.3342973779698756,9.665702622030125,20,0,0,0,0,56,0,1,14,20,17,0,0,1770,1750,2200802,106714,4,4,0,0,0,0.3794953112259546,12.301575\nmatrix,50,1.0,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,49.95139112501056,0.3358708460793934,9.664129153920607,18,0,0,0,0,51,0,1,8,18,22,0,0,1768,1750,2198312,106714,4,4,0,0,0,0.3500893556641748,14.981041\nmatrix,50,5.0,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,28.705383416003315,0.5844623552614407,9.41553764473856,139,0,0,0,27,891,0,1,68,112,80,0,0,1889,1777,2348957,108361,17,8,0,0,0,0.23886381577432353,8.22125\nmatrix,5,5.0,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.292788374994416,3.1698255836684006,6.8301744163316,177,0,0,0,62,1556,0,13,51,114,81,1,0,1927,1812,2395022,110496,128,2,0,0,0,0.06974910273779282,0.911875\nmatrix,50,0.1,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,23.19721858401317,0.723242570622771,9.276757429377229,2,0,0,0,0,14,0,1,2,2,3,0,0,1752,1750,2178392,106714,8,2,0,0,0,0.23553732742350586,1.388125\nmatrix,20,5.0,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.462339209014317,4.845630363518384,5.154369636481616,630,0,0,0,62,1617,0,8,42,114,81,454,0,2380,1812,2395022,110496,128,2,0,0,0,0.07419626390064916,1.131325\nmatrix,50,1.0,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,15.306825332983863,1.0960611122835295,8.903938887716471,21,0,0,0,3,237,0,1,9,18,22,0,0,1771,1753,2202047,106897,16,2,0,0,0,0.17028201205510907,1.135083\nmatrix,5,1.0,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.053155458997935,5.495041515346352,4.504958484653648,27,0,0,0,7,1198,0,67,14,20,17,0,0,1777,1757,2209517,107141,128,3,0,0,0,0.06353735201601372,0.774208\nmatrix,50,0.1,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.9818410000007134,8.46547023701395,1.5345297629860504,289,0,0,0,2,721,0,211,5,2,3,285,0,2039,1752,2180882,106836,128,1,0,0,0,0.060144542416452444,1.031325\nmatrix,5,1.0,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.3286992909852415,3.8758100002325158,6.124189999767484,28,0,0,0,6,1030,0,1,17,22,22,0,0,1778,1756,2210762,107080,64,5,0,0,0,0.08076320315186246,4.972291\nmatrix,5,1.0,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.233866208000109,2.6913019048226112,7.308698095177389,26,0,0,0,4,554,0,1,17,22,22,0,0,1776,1754,2208272,106958,33,2,0,0,0,0.066404417383821,0.775667\nmatrix,20,0.1,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,19.36080666698399,0.8665556290384434,9.133444370961557,2,0,0,0,0,6,0,1,2,2,3,0,0,1752,1750,2178392,106714,4,2,0,0,0,0.3195136654275093,6.118825\nmatrix,5,1.0,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.984087124990765,4.211056503951049,5.788943496048951,23,0,0,0,5,668,0,1,9,18,22,0,0,1773,1755,2204537,107019,65,1,0,0,0,0.06517627952981651,2.291908\nmatrix,50,0.1,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.4256950419803616,6.916457225514595,3.083542774485405,387,0,0,0,1,824,0,211,6,4,2,382,0,2137,1751,2182127,106775,128,3,0,0,0,0.06955450628571429,1.999667\nmatrix,20,5.0,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,13.404192749992944,1.2516394170778269,8.748360582922173,147,0,0,0,35,1314,0,1,70,112,80,0,0,1897,1785,2358917,108849,32,4,0,0,0,0.14143120229226364,4.968458\nmatrix,5,1.0,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.2936745829938445,7.314558100086435,2.685441899913565,457,0,0,0,12,1155,0,34,20,18,22,427,0,2207,1762,2213252,107446,128,2,0,0,0,0.060797537121644776,0.767875\nmatrix,50,1.0,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.809717833006289,5.971139095504487,4.028860904495513,414,0,0,0,13,1018,0,1,11,18,22,383,0,2164,1763,2214497,107507,128,2,0,0,0,0.07362628595890411,1.110792\nmatrix,20,1.0,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,10.186607249983354,1.6469876170034352,8.353012382996564,27,0,0,0,5,266,0,1,17,22,22,0,0,1777,1755,2209517,107019,16,2,0,0,0,0.1624061089449541,2.061125\nmatrix,20,5.0,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,8.323564500024077,2.0156287609655057,7.984371239034495,167,0,0,0,53,1549,0,4,66,114,80,0,0,1917,1803,2383817,109947,64,2,0,0,0,0.10508579608621668,1.051584\nmatrix,20,0.1,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.5019425000064075,4.790831374292782,5.209168625707218,4,0,0,0,0,124,0,1,2,4,2,0,0,1754,1750,2180882,106714,32,2,0,0,0,0.08698031618067467,1.457792\nmatrix,50,1.0,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.232858082978055,5.189592481135178,4.810407518864822,515,0,0,0,10,1270,0,143,15,20,17,485,0,2265,1760,2213252,107324,128,1,0,0,0,0.07434305138452754,1.035291\nmatrix,20,5.0,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.24824341700878,2.6851092187493157,7.314890781250684,178,0,1,0,64,1532,0,16,49,115,81,0,0,1929,1814,2397553,110618,128,2,0,0,0,0.09068090893712996,1.204541\nmatrix,20,0.1,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.31209525000304,3.1583048139037793,6.841695186096221,3,0,0,0,1,30,0,1,2,2,3,0,0,1753,1751,2179637,106775,16,2,0,0,0,0.15342612517862245,1.05925\nmatrix,20,1.0,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,24.218049666000297,0.6927566931020677,9.307243306897933,20,0,0,0,0,58,0,1,14,20,17,0,0,1770,1750,2200802,106714,4,3,0,0,0,0.318196267298306,2.373709\nmatrix,20,5.0,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,48.44064325001091,0.3463458549344557,9.653654145065545,127,0,0,0,15,252,0,1,65,112,80,0,0,1877,1765,2334017,107629,5,4,0,0,0,0.37382893913043475,6.285791\nmatrix,5,1.0,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.156352166988654,2.7251878295660403,7.274812170433959,21,0,0,0,3,237,0,1,9,18,22,0,0,1771,1753,2202047,106897,17,8,0,0,0,0.0786361920206659,6.53925\nmatrix,20,1.0,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,14.833953749999637,1.131000964594514,8.868999035405485,21,0,0,0,1,132,0,1,14,20,17,0,0,1771,1751,2202047,106775,8,6,0,0,0,0.24598562668579627,5.778709\nmatrix,50,5.0,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,41.27493937499821,0.4064746370084941,9.593525362991507,108,0,0,0,22,423,0,1,51,86,75,0,0,1858,1772,2310362,108056,11,2,0,0,0,0.26496975872009226,4.328667\nmatrix,20,1.0,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.093389916990418,5.423569756871348,4.576430243128652,596,0,0,0,8,1390,0,154,16,20,17,568,0,2346,1758,2210762,107202,128,5,0,0,0,0.09857465561589025,6.745208\nmatrix,5,5.0,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.4831280409998726,4.816709521589653,5.183290478410347,873,0,0,0,60,1493,0,14,47,91,75,722,0,2623,1810,2363897,110374,128,8,0,0,0,0.12311584456981664,9.074492\nmatrix,20,1.0,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.033420124993427,3.3331642468493348,6.666835753150665,26,0,0,0,6,853,0,1,14,20,17,0,0,1776,1756,2208272,107080,64,8,0,0,0,0.12752211444921316,9.660325\nmatrix,20,0.1,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.2995229170192033,7.295955120007136,2.704044879992864,3,0,0,0,1,126,0,1,2,2,3,0,0,1753,1751,2179637,106775,64,7,0,0,0,0.10601016090311517,5.152625\nmatrix,5,5.0,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,28.348383207980078,0.5918226756324223,9.408177324367578,96,0,0,0,10,210,0,1,54,86,75,0,0,1846,1760,2295422,107324,5,2,0,0,0,0.20881186095791002,11.9247\nmatrix,50,0.1,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,23.683342167001683,0.7083973149438308,9.29160268505617,4,0,0,0,0,28,0,1,2,4,2,0,0,1754,1750,2180882,106714,8,3,0,0,0,0.2592519085191538,20.809492\nmatrix,50,0.1,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.4706793329969514,4.833986199904207,5.166013800095793,3,0,0,0,1,126,0,1,2,2,3,0,0,1753,1751,2179637,106775,64,2,0,0,0,0.09542848299514148,2.838492\nmatrix,5,5.0,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,23.288806666008895,0.7203982686020205,9.27960173139798,107,0,0,0,21,422,0,1,52,86,75,0,0,1857,1771,2309117,107995,9,3,0,0,0,0.13153723017017596,4.03\nmatrix,50,5.0,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,41.4798740419792,0.4044664162437143,9.595533583756286,113,0,0,0,20,442,0,1,55,93,78,0,0,1863,1770,2316587,107934,9,2,0,0,0,0.25737483073367995,3.655\nmatrix,20,0.1,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.998472000006586,1.6779779950365363,8.322022004963463,2,0,0,0,0,14,0,1,2,2,3,0,0,1752,1750,2178392,106714,8,2,0,0,0,0.20777556191020874,1.242191\nmatrix,50,1.0,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,51.07424787498894,0.3284867951666069,9.671513204833394,23,0,0,0,1,63,0,1,16,22,22,0,0,1773,1751,2204537,106775,4,4,0,0,0,0.3799517511494253,14.635333\nmatrix,20,0.1,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.846747832983965,9.084735717757127,0.9152642822428732,391,0,0,0,0,633,0,1,7,0,2,391,0,2141,1750,2175902,106714,128,8,0,0,0,0.07679591395082903,6.946667\nmatrix,5,1.0,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.419630916003371,3.7960672098772164,6.203932790122783,24,0,0,0,4,875,0,1,14,20,17,0,0,1774,1754,2205782,106958,64,4,0,0,0,0.07158741048410197,7.7102\nmatrix,50,0.1,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.9822276660124771,8.46381890822343,1.5361810917765695,281,0,0,0,0,725,0,210,6,0,2,281,0,2031,1750,2175902,106714,128,15,0,0,0,0.13514768582046885,15.3545\nmatrix,20,1.0,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.455394542019349,3.765596030109591,6.234403969890408,26,0,0,0,8,641,0,1,9,18,22,0,0,1776,1758,2208272,107202,64,12,0,0,0,0.16135027246708644,14.591417\nmatrix,5,5.0,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,27.48103862500284,0.6105015253948854,9.389498474605114,134,0,0,0,22,484,0,1,67,112,80,0,0,1884,1772,2342732,108056,9,4,0,0,0,0.13445591224018474,6.150242\nmatrix,50,0.1,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,12.366605249990243,1.3566549316364114,8.643345068363589,4,0,0,0,0,60,0,1,2,4,2,0,0,1754,1750,2180882,106714,16,5,0,0,0,0.2163982461406518,14.243542\nmatrix,50,0.1,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,45.0850034999894,0.3721240922162498,9.62787590778375,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,4,4,0,0,0,0.31997858461978274,10.39225\nmatrix,5,0.1,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.11962866698741,7.915167529718851,2.0848324702811487,577,0,0,0,2,829,0,100,10,2,3,573,0,2327,1752,2180882,106836,128,2,0,0,0,0.06040599200228507,1.786792\nmatrix,20,0.1,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.413309790979838,1.7822866103988753,8.217713389601125,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,8,2,0,0,0,0.2114369471126358,1.684292\nmatrix,20,5.0,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,41.45623008298571,0.4046970977924409,9.595302902207559,98,0,0,0,12,213,0,1,55,86,75,0,0,1848,1762,2297912,107446,5,2,0,0,0,0.3551211180052189,7.986325\nmatrix,5,0.1,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.744310542009771,4.480722368448311,5.519277631551689,4,0,0,0,0,28,0,1,2,4,2,0,0,1754,1750,2180882,106714,8,1,0,0,0,0.09639184819897084,0.778458\nmatrix,50,5.0,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,68.27056441700552,0.24574596889989916,9.754254031100102,105,0,0,0,12,233,0,1,53,93,78,0,0,1855,1762,2306627,107446,5,3,0,0,0,0.35264644602437606,5.772741\nmatrix,50,5.0,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,16.879231416009134,0.993956157511273,9.006043842488728,127,0,0,0,33,1239,0,9,51,94,78,0,0,1877,1783,2334017,108727,32,2,0,0,0,0.17088606020642202,1.144541\nmatrix,20,1.0,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,23.965743584005395,0.7000498833341863,9.299950116665814,18,0,0,0,0,51,0,1,8,18,22,0,0,1768,1750,2198312,106714,4,2,0,0,0,0.309313538240368,1.160192\nmatrix,50,1.0,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,16.329554041993106,1.0274142182239445,8.972585781776056,27,0,0,0,5,266,0,1,17,22,22,0,0,1777,1755,2209517,107019,16,4,0,0,0,0.18500851376146787,10.188834\nmatrix,50,0.1,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.3428563339984976,7.161009301567681,2.838990698432319,3,0,0,0,1,254,0,1,2,2,3,0,0,1753,1751,2179637,106775,128,8,0,0,0,0.11994568962560732,13.628667\nmatrix,20,5.0,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,20.410533832997316,0.8219881036563874,9.178011896343612,120,0,0,0,31,718,0,7,50,89,75,0,0,1870,1781,2325302,108605,18,9,0,0,0,0.20719524318898766,9.477\nmatrix,5,5.0,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.685598249983741,3.5805920834246123,6.419407916575388,147,0,0,0,56,1590,0,22,52,91,75,0,0,1897,1806,2358917,110130,128,2,0,0,0,0.06963453406841957,0.776542\nmatrix,5,0.1,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.549328124994645,6.581034365686152,3.4189656343138477,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,8,2,0,0,0,0.12137940222984563,11.754408\nmatrix,5,1.0,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,10.66592191599193,1.5729738256235601,8.42702617437644,18,0,0,0,0,51,0,1,8,18,22,0,0,1768,1750,2198312,106714,4,2,0,0,0,0.18660405146636,13.324242\nmatrix,5,0.1,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.891240666009253,8.87101060247502,1.1289893975249807,3,0,0,0,1,254,0,1,2,2,3,0,0,1753,1751,2179637,106775,128,2,0,0,0,0.05569794969991426,0.95425\nmatrix,50,5.0,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,27.37178658301127,0.6129382877189697,9.38706171228103,124,0,0,0,30,806,0,6,57,94,78,0,0,1874,1780,2330282,108544,17,2,0,0,0,0.1970153141872487,6.598\nmatrix,20,0.1,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.0416495829995256,8.217480678222683,1.7825193217773165,3,0,0,0,1,254,0,1,2,2,3,0,0,1753,1751,2179637,106775,128,2,0,0,0,0.05712907802229208,1.028542\nmatrix,50,1.0,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.738345292018494,2.923702765557791,7.076297234442209,26,0,0,0,8,622,0,1,9,18,22,0,0,1776,1758,2208272,107202,64,2,0,0,0,0.10324529450486548,1.0467\nmatrix,20,1.0,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.204421709000599,2.704074092136857,7.295925907863143,24,0,0,0,6,437,0,1,9,18,22,0,0,1774,1756,2205782,107080,32,6,0,0,0,0.10924771318051575,7.064459\nmatrix,50,0.1,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.276385375007521,2.673069768278831,7.326930231721169,3,0,0,0,1,62,0,1,2,2,3,0,0,1753,1751,2179637,106775,32,7,0,0,0,0.17009548956844814,13.205575\nmatrix,50,5.0,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.835916915995767,2.874820913576585,7.125179086423415,154,0,0,0,60,1571,0,25,47,94,81,0,0,1904,1810,2367632,110374,128,5,0,0,0,0.12182572732410286,16.334083\nmatrix,50,0.1,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,11.916334207984619,1.407917544705847,8.592082455294154,3,0,0,0,1,30,0,1,2,2,3,0,0,1753,1751,2179637,106775,16,2,0,0,0,0.1798866133180909,15.083325\nmatrix,5,0.1,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.274975375010399,7.374680264362558,2.625319735637442,3,0,0,0,1,62,0,1,2,2,3,0,0,1753,1751,2179637,106775,32,5,0,0,0,0.056895382394969995,2.419367\nmatrix,50,5.0,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.7268711249926127,4.50168933599314,5.49831066400686,440,0,0,0,64,1628,0,14,44,91,75,285,0,2190,1814,2368877,110618,128,4,0,0,0,0.0939308173374613,5.452667\nmatrix,20,1.0,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,7.291904832993168,2.300800186542385,7.699199813457615,30,0,0,0,8,530,0,1,17,22,22,0,0,1780,1758,2213252,107202,33,2,0,0,0,0.09767905294791071,1.080234\nmatrix,20,1.0,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.4375911249953788,4.880515276528867,5.119484723471133,27,0,0,0,7,1198,0,67,14,20,17,0,0,1777,1757,2209517,107141,128,2,0,0,0,0.0709022939662568,1.042033\nmatrix,50,0.1,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,45.55911162501434,0.3682516054766184,9.631748394523381,2,0,0,0,0,6,0,1,2,2,3,0,0,1752,1750,2178392,106714,4,4,0,0,0,0.3081218813268516,12.959542\nmatrix,50,5.0,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.805039416998625,1.7110809336384694,8.288919066361531,138,0,0,0,48,1336,0,10,57,90,75,0,0,1888,1798,2347712,109642,64,2,0,0,0,0.12460136722522011,1.054333\nmatrix,50,5.0,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,66.55555258298409,0.2520783818762755,9.747921618123724,98,0,0,0,12,217,0,1,56,86,75,0,0,1848,1762,2297912,107446,5,4,0,0,0,0.3545106390258046,12.690117\nmatrix,5,0.1,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.79693020801642,5.998439271710818,4.001560728289182,4,0,0,0,0,124,0,1,2,4,2,0,0,1754,1750,2180882,106714,32,1,0,0,0,0.055969692681532304,0.775416\nmatrix,20,1.0,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.6620091250224505,4.5814238652114625,5.4185761347885375,37,0,0,0,13,1304,0,1,13,22,22,2,0,1787,1763,2219477,107507,128,2,0,0,0,0.07406093464611872,1.209708\nmatrix,50,1.0,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.284202083013952,1.8070713939644854,8.192928606035515,24,0,0,0,6,437,0,1,9,18,22,0,0,1774,1756,2205782,107080,32,2,0,0,0,0.14115155730659026,1.051241\nmatrix,5,5.0,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,17.642228624987183,0.9509691976351535,9.049030802364847,119,0,0,0,30,751,0,3,51,89,75,0,0,1869,1780,2324057,108544,18,2,0,0,0,0.08731147288378766,1.661\nmatrix,20,0.1,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.7811064590059686,9.419546998534454,0.5804530014655462,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,128,2,0,0,0,0.054801064322469985,1.763875\nmatrix,50,0.1,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.769161208008882,2.478477832696637,7.521522167303363,4,0,0,0,0,124,0,1,2,4,2,0,0,1754,1750,2180882,106714,32,2,0,0,0,0.17595999342481417,17.467409\nmatrix,50,5.0,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.664067042001989,2.517564108262612,7.4824358917373885,178,0,1,0,64,1587,0,14,51,115,81,0,0,1929,1814,2397553,110618,128,2,0,0,0,0.10275352833380322,1.468283\nmatrix,20,0.1,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.9550071250123437,5.677555176767947,4.322444823232053,3,0,0,0,1,62,0,1,2,2,3,0,0,1753,1751,2179637,106775,32,14,0,0,0,0.23279256444698485,16.151617\nmatrix,50,0.1,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.915708458982408,5.754078720838676,4.245921279161324,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,64,7,0,0,0,0.23103668724985707,15.807658\nmatrix,20,0.1,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.8338510830071755,2.8758389203434804,7.12416107965652,4,0,0,0,0,60,0,1,2,4,2,0,0,1754,1750,2180882,106714,16,5,0,0,0,0.1469988350485992,1.948325\nmatrix,20,1.0,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,15.370515291026095,1.0915194241923165,8.908480575807683,24,0,0,0,2,131,0,1,16,22,22,0,0,1774,1752,2205782,106836,8,2,0,0,0,0.22274163842619185,7.947575\nmatrix,50,1.0,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.799423083983129,1.7120616036490832,8.287938396350917,25,0,0,0,5,481,0,1,13,20,17,0,0,1775,1755,2207027,107019,32,2,0,0,0,0.1433502765531062,1.114275\nmatrix,50,0.1,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.8411145419813693,9.11253244566995,0.8874675543300494,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,128,2,0,0,0,0.055471628644939965,1.036375\nmatrix,20,5.0,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,13.032004874985432,1.2873856448752101,8.71261435512479,124,0,0,0,35,1126,0,3,56,89,75,0,0,1874,1785,2330282,108849,33,3,0,0,0,0.11984792160228899,2.335283\nmatrix,5,0.1,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,1.7509856669930741,9.581583856600671,0.41841614339932853,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,32,1,0,0,0,0.05305036706689537,0.636675\nmatrix,5,0.1,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.167693833995145,7.7396612643764975,2.2603387356235025,495,0,0,0,1,768,0,57,6,4,2,490,0,2245,1751,2182127,106775,128,1,0,0,0,0.05756376314285714,0.754791\nmatrix,20,5.0,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,8.302868708007736,2.0206529321388818,7.979347067861118,138,0,1,0,44,1449,0,1,57,94,79,0,0,1889,1795,2347753,109439,64,2,0,0,0,0.0998426983765309,1.185125\nmatrix,50,5.0,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,25.970763542019995,0.6460039564433644,9.353996043556636,120,0,0,0,31,743,0,7,51,89,75,0,0,1870,1781,2325302,108605,18,2,0,0,0,0.1992267648408374,1.269909\nmatrix,50,5.0,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.754083040985279,1.7200198039635821,8.279980196036417,137,0,0,0,43,1432,0,1,57,94,78,0,0,1887,1793,2346467,109337,65,2,0,0,0,0.13293497833523377,5.972492\nmatrix,5,5.0,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,35.80321841701516,0.46859519176708364,9.531404808232917,127,0,0,0,15,249,0,1,65,112,80,0,0,1877,1765,2334017,107629,5,2,0,0,0,0.1945866692753623,2.77645\nmatrix,50,1.0,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,27.96268916700501,0.599985784621764,9.400014215378237,24,0,0,0,2,131,0,1,16,22,22,0,0,1774,1752,2205782,106836,8,2,0,0,0,0.20866484290637566,1.2765\nmatrix,20,5.0,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.6779990830109455,4.561506303113473,5.438493696886527,693,0,0,0,58,1522,0,48,45,91,75,544,0,2443,1808,2361407,110252,128,2,0,0,0,0.07380454476136684,1.033666\nmatrix,20,0.1,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.192123167013051,7.653409376107431,2.3465906238925687,431,0,0,0,1,780,0,224,7,4,2,426,0,2181,1751,2182127,106775,128,2,0,0,0,0.059201894285714284,1.03975\nmatrix,50,0.1,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,11.303448250022484,1.484256452447299,8.5157435475527,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,16,2,0,0,0,0.14584189651229273,1.064991\nmatrix,20,5.0,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,29.606120167009067,0.5666806695831534,9.433319330416847,112,0,0,0,19,460,0,1,55,93,78,0,0,1862,1769,2315342,107873,9,2,0,0,0,0.23420061098265896,1.170742\nmatrix,5,0.1,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.783851332991617,2.9006997300053734,7.099300269994627,2,0,0,0,0,6,0,1,2,2,3,0,0,1752,1750,2178392,106714,4,2,0,0,0,0.1461861289676866,0.757833\nmatrix,5,5.0,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,20.309265916992445,0.8260867757885215,9.173913224211478,139,0,0,0,27,913,0,1,67,112,80,0,0,1889,1777,2348957,108361,17,2,0,0,0,0.09534394588370754,2.130366\nmatrix,50,0.1,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.9519649159919936,4.24528465121475,5.75471534878525,4,0,0,0,0,245,0,57,2,4,2,0,0,1754,1750,2180882,106714,64,3,0,0,0,0.10905258004574042,6.606208\nmatrix,50,5.0,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.250964334001765,3.9466847241708796,6.053315275829121,654,0,0,0,68,1605,0,12,32,115,81,471,0,2404,1818,2403737,110862,128,11,0,0,0,0.13353741490857945,9.316541\nmatrix,5,1.0,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.73772404200281,6.128161839031248,3.8718381609687524,636,0,0,0,11,1294,0,15,15,20,17,605,0,2386,1761,2214497,107385,128,10,0,0,0,0.11827397489300999,9.239292\nmatrix,20,5.0,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,29.406076041981578,0.5705356939174071,9.429464306082593,107,0,0,0,21,425,0,1,52,86,75,0,0,1857,1771,2309117,107995,11,3,0,0,0,0.24232471445053358,4.95195\nmatrix,5,0.1,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.151777207996929,7.796911286934657,2.203088713065343,4,0,0,0,0,437,0,57,2,4,2,0,0,1754,1750,2180882,106714,128,4,0,0,0,0.06234738279016581,3.815791\nmatrix,20,1.0,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.852755458006868,5.881056489756651,4.118943510243349,25,0,0,0,7,959,0,73,11,18,22,0,0,1775,1757,2207027,107141,128,4,0,0,0,0.08072143384879725,4.556375\nmatrix,5,0.1,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.137770040979376,5.346859642640801,4.653140357359199,2,0,0,0,0,14,0,1,2,2,3,0,0,1752,1750,2178392,106714,8,3,0,0,0,0.09707822104661137,4.617083\nmatrix,50,1.0,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.216335707984399,2.6988915637955286,7.301108436204471,33,0,0,0,11,837,0,1,16,22,22,0,0,1783,1761,2216987,107385,64,2,0,0,0,0.10885413885714286,1.0455\nmatrix,5,1.0,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.202206291985931,3.22501935877582,6.774980641224181,21,0,0,0,3,459,0,1,9,18,22,0,0,1771,1753,2202047,106897,32,2,0,0,0,0.06517421383467278,1.809534\nmatrix,5,5.0,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,23.892665207997197,0.7021910638242418,9.297808936175759,113,0,0,0,20,454,0,1,56,93,78,0,0,1863,1770,2316587,107934,9,2,0,0,0,0.13409957943385328,9.955958\nmatrix,20,5.0,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,43.324135708011454,0.3872487177372029,9.612751282262797,104,0,0,0,11,233,0,1,53,93,78,0,0,1854,1761,2305382,107385,5,3,0,0,0,0.33806441608594656,3.457584\nmatrix,5,0.1,16,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.9313567919889465,5.7233619755364336,4.2766380244635664,4,0,0,0,0,60,0,1,2,4,2,0,0,1754,1750,2180882,106714,16,9,0,0,0,0.08057730131503717,9.560125\nmatrix,5,5.0,64,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,7.372386208997341,2.275683275996163,7.724316724003836,134,0,0,0,44,1332,0,6,58,90,75,0,0,1884,1794,2342732,109398,65,8,0,0,0,0.09669438172502134,9.434459\nmatrix,20,1.0,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,9.606056999997236,1.7465247187274475,8.253475281272552,23,0,0,0,3,263,0,1,14,20,17,0,0,1773,1753,2204537,106897,16,10,0,0,0,0.17514926769848096,9.703042\nmatrix,5,1.0,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,7.958777916996041,2.108014091481571,7.8919859085184285,20,0,0,0,2,118,0,1,9,18,22,0,0,1770,1752,2200802,106836,8,2,0,0,0,0.10493296955772545,3.482541\nmatrix,5,0.1,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.5399196250073146,6.6054121692735395,3.3945878307264605,4,0,0,0,0,245,0,57,2,4,2,0,0,1754,1750,2180882,106714,64,1,0,0,0,0.055428639508290446,0.762583\nmatrix,5,1.0,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,7.331163416005438,2.288479337859511,7.711520662140488,26,0,0,0,4,266,0,1,17,22,22,0,0,1776,1754,2208272,106958,16,2,0,0,0,0.0657741827309237,0.783417\nmatrix,50,0.1,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,22.519780792004894,0.7449990812502201,9.25500091874978,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,8,2,0,0,0,0.19918453659233848,1.8665\nmatrix,5,1.0,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,8.84940791700501,1.8958574581877874,8.104142541812212,24,0,0,0,2,131,0,1,16,22,22,0,0,1774,1752,2205782,106836,8,1,0,0,0,0.09654662176909821,0.776834\nmatrix,20,0.1,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.307487084006425,7.270773525141554,2.7292264748584456,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,32,2,0,0,0,0.0804588098913665,1.039625\nmatrix,50,1.0,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.334282625000924,5.031731825671302,4.968268174328698,26,0,0,0,8,883,0,75,10,18,22,0,0,1776,1758,2208272,107202,128,5,0,0,0,0.11675460188895248,11.692542\nmatrix,20,0.1,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.702106167009333,3.5680215214431796,6.43197847855682,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,16,5,0,0,0,0.18900885734705544,15.6395\nmatrix,20,1.0,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.8228836660273373,5.943289906668625,4.056710093331375,585,0,0,0,19,1290,0,1,18,22,22,544,0,2335,1769,2226947,107873,128,19,0,0,0,0.22109386575654152,21.169325\nmatrix,50,0.1,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,46.12156979201245,0.3637607322486573,9.636239267751343,4,0,0,0,0,12,0,1,2,4,2,0,0,1754,1750,2180882,106714,4,2,0,0,0,0.31698412006861065,11.218875\nmatrix,20,5.0,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.9102649579872377,4.290557335694171,5.709442664305829,783,0,0,0,70,1606,0,6,36,95,82,618,0,2533,1820,2381327,110984,128,2,0,0,0,0.09308692102304665,9.335825\nmatrix,20,5.0,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.041807750007138,3.327619146123977,6.672380853876023,154,0,0,0,60,1571,0,25,47,94,81,0,0,1904,1810,2367632,110374,128,5,0,0,0,0.10653197372139023,8.071659\nmatrix,20,0.1,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,10.539584792015376,1.591828931696641,8.408171068303359,4,0,0,0,0,28,0,1,2,4,2,0,0,1754,1750,2180882,106714,8,5,0,0,0,0.1996031315037164,3.1205\nmatrix,20,1.0,64,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.985444374993676,3.365239833815472,6.6347601661845275,32,0,0,0,10,1006,0,1,17,22,22,0,0,1782,1760,2215742,107324,64,2,0,0,0,0.07540060091480845,1.052833\nmatrix,20,0.1,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,19.914451707998523,0.8424643693936865,9.157535630606313,4,0,0,0,0,12,0,1,2,4,2,0,0,1754,1750,2180882,106714,4,3,0,0,0,0.3015697172670097,15.930659\nmatrix,50,1.0,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,10.197043958993163,1.645301919602252,8.354698080397748,30,0,0,0,8,530,0,1,17,22,22,0,0,1780,1758,2213252,107202,33,3,0,0,0,0.14237182427017747,2.204167\nmatrix,5,5.0,4,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,30.675760167010594,0.5469209535039524,9.453079046496047,104,0,0,0,11,231,0,1,53,93,78,0,0,1854,1761,2305382,107385,4,1,0,0,0,0.1874495574912892,3.437208\nmatrix,5,5.0,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.7079545419837814,4.524655254005372,5.475344745994628,874,0,0,0,62,1537,0,32,56,94,81,718,0,2624,1812,2370122,110496,128,2,0,0,0,0.06787093395427604,4.162117\nmatrix,20,1.0,256,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.765340042009484,6.066963102233364,3.9330368977666357,527,0,0,0,13,1248,0,99,14,18,22,496,0,2277,1763,2214497,107507,128,2,0,0,0,0.07453616980593608,1.519458\nmatrix,5,1.0,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.713558458024636,2.93638651345845,7.06361348654155,23,0,0,0,3,515,0,1,14,20,17,0,0,1773,1753,2204537,106897,32,3,0,0,0,0.08195485726569217,13.861991\nmatrix,5,5.0,32,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,12.751531624991912,1.3157020265015138,8.684297973498486,126,0,0,0,32,1246,0,8,52,94,78,0,0,1876,1782,2332772,108666,32,1,0,0,0,0.08754861646586345,1.716\nmatrix,5,5.0,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,11.942133625008864,1.4048759230817556,8.595124076918244,117,0,1,0,29,1130,0,1,56,89,75,0,0,1868,1779,2321160,108483,32,3,0,0,0,0.08249586792994545,2.175834\nmatrix,5,0.1,4,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.180936290998943,3.238259468495638,6.761740531504362,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,4,3,0,0,0,0.15725000857632934,3.198833\nmatrix,50,1.0,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.028550249990076,4.164579056706896,5.835420943293104,32,0,0,0,10,1410,0,1,17,22,22,0,0,1782,1760,2215742,107324,128,7,0,0,0,0.10462625214408233,6.511992\nmatrix,5,5.0,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.805214500025613,3.49146037079314,6.50853962920686,155,0,0,0,61,1608,0,34,50,94,81,0,0,1905,1811,2368877,110435,127,6,0,0,0,0.07655706580062129,2.953459\nmatrix,5,5.0,32,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,11.984864208003273,1.399867007987999,8.600132992012002,147,0,0,0,35,1341,0,1,71,112,80,0,0,1897,1785,2358917,108849,32,2,0,0,0,0.08736548767908309,2.160458\nmatrix,50,1.0,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,27.47443945799023,0.6106481635650179,9.389351836434981,21,0,0,0,1,132,0,1,14,20,17,0,0,1771,1751,2202047,106775,9,2,0,0,0,0.2182434631276901,3.058167\nmatrix,20,0.1,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.0159302499960177,8.322319683447947,1.6776803165520526,396,0,0,0,1,891,0,249,6,2,3,393,0,2146,1751,2179637,106775,128,2,0,0,0,0.06004509945698771,1.138167\nmatrix,50,1.0,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.225254167016828,3.9706998293655977,6.029300170634402,27,0,0,0,7,1189,0,67,14,20,17,0,0,1777,1757,2209517,107141,128,2,0,0,0,0.08116803145553332,1.181909\nmatrix,50,0.1,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,5.670699207985308,2.958579777318259,7.041420222681741,0,0,0,0,0,0,0,1,0,0,2,0,0,1750,1750,2175902,106714,32,2,0,0,0,0.12884868096054888,1.121242\nmatrix,50,5.0,128,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,6.232560541015118,2.6918657090601545,7.3081342909398455,147,0,0,0,56,1464,0,32,37,91,75,0,0,1897,1806,2358917,110130,128,2,0,0,0,0.09524966581849025,1.045216\nmatrix,5,0.1,256,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.083835249999538,8.051124003206933,1.948875996793067,522,0,0,0,0,543,0,1,9,0,2,522,0,2272,1750,2175902,106714,128,1,0,0,0,0.05668388679245283,0.712375\nmatrix,5,0.1,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.338025499979267,7.175805396540276,2.8241946034597243,3,0,0,0,1,30,0,1,2,2,3,0,0,1753,1751,2179637,106775,16,1,0,0,0,0.05461920863103743,0.650075\nmatrix,20,5.0,16,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,23.698818541975925,0.7079347002165439,9.292065299783456,142,0,0,0,30,875,0,1,64,112,80,0,0,1892,1780,2352692,108544,17,2,0,0,0,0.18070679568965517,1.066541\nmatrix,20,0.1,64,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.780946082988521,6.03291667631704,3.96708332368296,4,0,0,0,0,245,0,57,2,4,2,0,0,1754,1750,2180882,106714,64,2,0,0,0,0.05732037735849056,1.043833\nmatrix,20,0.1,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.3624037499830592,7.101756420815159,2.8982435791848413,4,0,0,0,0,437,0,57,2,4,2,0,0,1754,1750,2180882,106714,128,2,0,0,0,0.05926409090909091,1.046492\nmatrix,50,1.0,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.1183670830214396,5.380128622876645,4.619871377123355,480,0,0,0,19,1330,0,1,18,22,22,439,0,2230,1769,2226947,107873,128,3,0,0,0,0.0810068316268487,3.728833\nmatrix,5,1.0,128,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.031557417009026,5.534190415087906,4.465809584912094,32,0,0,0,10,1410,0,1,17,22,22,0,0,1782,1760,2215742,107324,128,9,0,0,0,0.25552874642652945,23.293125\nmatrix,5,1.0,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,11.833610250003403,1.4177597238336606,8.58224027616634,23,0,0,0,1,63,0,1,16,22,22,0,0,1773,1751,2204537,106775,4,2,0,0,0,0.16485542586206897,22.831334\nmatrix,5,1.0,128,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.5776943750097416,6.508613341694783,3.491386658305217,24,0,0,0,6,959,0,72,11,18,22,0,0,1774,1756,2205782,107080,128,3,0,0,0,0.06168928166189112,1.922742\nmatrix,50,1.0,16,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,15.89949345900095,1.0552044342332274,8.944795565766773,24,0,0,0,4,252,0,1,14,20,17,0,0,1774,1754,2205782,106958,16,5,0,0,0,0.22609667831566888,23.082367\nmatrix,5,1.0,256,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.549245708010858,6.581247130191713,3.418752869808287,580,0,0,0,11,1290,0,89,21,22,22,547,0,2330,1761,2216987,107385,128,1,0,0,0,0.059302898285714285,0.765709\nmatrix,5,1.0,8,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,8.252256374980789,2.033045901344656,7.966954098655345,21,0,0,0,1,132,0,1,14,20,17,0,0,1771,1751,2202047,106775,8,1,0,0,0,0.09903870043041607,0.778834\nmatrix,50,1.0,8,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,27.349367957998766,0.61344072103477,9.38655927896523,20,0,0,0,2,118,0,1,9,18,22,0,0,1770,1752,2200802,106836,8,4,0,0,0,0.23432808213670303,18.557575\nmatrix,50,5.0,32,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,15.851449417008553,1.058402645627983,8.941597354372018,123,0,0,0,34,1129,0,2,56,89,75,0,0,1873,1784,2329037,108788,33,2,0,0,0,0.177991857429144,6.949825\nmatrix,20,1.0,4,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,25.13072404198465,0.6675977967037934,9.332402203296207,23,0,0,0,1,63,0,1,16,22,22,0,0,1773,1751,2204537,106775,4,3,0,0,0,0.3432580531609195,22.909208\nmatrix,50,5.0,8,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,45.04852149999351,0.3724254524091854,9.627574547590815,132,0,0,0,20,479,0,1,67,112,80,0,0,1882,1770,2340242,107934,9,3,0,0,0,0.2611538216763006,7.161\nmatrix,5,0.1,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.4749311250052415,6.778861775381515,3.2211382246184854,1597,0,0,1015,0,518,0,1,9,0,2,1597,0,3347,1750,2175902,106714,128,1,0,0,0,0.05608741395082904,0.710416\nmatrix,20,0.1,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.5565222919976804,6.562515043391307,3.437484956608693,1584,0,0,1022,0,527,0,1,13,0,2,1584,0,3334,1750,2175902,106714,128,2,0,0,0,0.06277129216695254,1.020291\nmatrix,20,1.0,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.1491920410189778,5.3274667855985784,4.6725332144014216,1661,0,0,1160,10,1125,0,70,15,20,17,1631,0,3411,1760,2213252,107324,128,2,0,0,0,0.06511604681701398,1.037592\nmatrix,50,1.0,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.148957916011568,5.327862882731002,4.672137117268998,1567,0,0,840,14,995,0,136,16,18,22,1535,0,3317,1764,2215742,107568,128,2,0,0,0,0.0714575071306332,1.047917\nmatrix,20,5.0,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.812666374986293,4.400389215817583,5.599610784182417,2217,0,0,1575,64,1627,0,92,46,115,81,2038,0,3967,1814,2398757,110618,128,2,0,0,0,0.06860905779531998,1.030417\nmatrix,50,5.0,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.004249042016454,4.189853284338017,5.810146715661983,1736,0,1,1408,73,1624,0,4,39,117,81,1547,0,3487,1823,2411248,111167,128,2,0,0,0,0.08342818990182328,1.022708\nmatrix,50,1.0,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.3261904579994734,5.0439733418304025,4.9560266581695975,1659,0,0,1162,10,1126,0,71,14,20,17,1629,0,3409,1760,2213252,107324,128,7,0,0,0,0.07996508792463602,5.281958\nmatrix,5,1.0,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.83776854199823,5.91211571757936,4.08788428242064,1934,0,0,1352,9,1068,0,19,23,20,17,1905,0,3684,1759,2212007,107263,128,7,0,0,0,0.057279806626678094,0.8665\nmatrix,50,1.0,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.3253900000127032,5.045187481749783,4.954812518250217,1680,0,0,1278,18,1380,0,141,14,22,22,1640,0,3430,1768,2225702,107812,128,5,0,0,0,0.07538289385315879,2.3415\nmatrix,5,5.0,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.278662208002061,3.9211359028583357,6.078864097141665,2811,0,0,1263,78,1645,0,92,41,117,81,2616,0,4561,1828,2418677,111472,128,5,0,0,0,0.062330909650349646,0.766542\nmatrix,20,5.0,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.7902710830094293,4.426389467288207,5.573610532711793,2274,0,0,1235,57,1513,0,47,29,91,75,2126,0,4024,1807,2360162,110191,128,6,0,0,0,0.0680968123763775,1.094\nmatrix,20,0.1,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.741283332987223,6.120205014239657,3.879794985760343,1601,0,0,1022,2,644,0,1,5,2,3,1597,0,3351,1752,2180882,106836,128,2,0,0,0,0.06282765267066552,1.019617\nmatrix,5,1.0,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.811723416001769,5.966879923010694,4.033120076989306,1562,0,0,1139,16,1327,0,113,15,22,22,1524,0,3312,1766,2223212,107690,128,1,0,0,0,0.0594677698005698,0.7585\nmatrix,20,1.0,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.0143283329962287,5.565822348000001,4.434177651999999,1742,0,0,929,13,980,0,1,14,18,22,1711,0,3492,1763,2214497,107507,128,2,0,0,0,0.06486089012557078,1.023175\nmatrix,20,1.0,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.9545708750083577,5.678393482421551,4.321606517578449,1984,0,0,1147,18,1282,0,113,19,22,22,1944,0,3734,1768,2225702,107812,128,3,0,0,0,0.06600905065452477,1.542083\nmatrix,20,0.1,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.967699208005797,5.653273739717636,4.346726260282364,1597,0,0,1023,0,666,0,57,12,4,2,1593,0,3347,1750,2180882,106714,128,2,0,0,0,0.061697897655803316,1.128617\nmatrix,50,5.0,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.233115540992003,3.963325791024445,6.036674208975555,1964,0,0,1264,70,1642,0,36,36,95,82,1799,0,3714,1820,2381327,110984,128,2,0,0,0,0.08171171894322653,1.112791\nmatrix,20,5.0,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.05640366699663,4.1359828501540346,5.8640171498459654,2293,0,0,1151,64,1557,0,30,38,94,81,2135,0,4043,1814,2372612,110618,128,2,0,0,0,0.07081653058923033,1.02495\nmatrix,5,0.1,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.8766159590159077,5.832275228612546,4.167724771387454,1596,0,0,1012,0,655,0,57,11,4,2,1592,0,3346,1750,2180882,106714,128,2,0,0,0,0.05762911692395655,0.761791\nmatrix,5,5.0,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,4.291771709016757,3.9091585334681405,6.0908414665318595,2535,0,0,1157,64,1520,0,30,34,94,81,2377,0,4285,1814,2372612,110618,128,1,0,0,0,0.062050332957428816,0.764041\nmatrix,5,1.0,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.0571297499991488,5.4878979212461205,4.5121020787538795,1588,0,0,1112,14,913,0,1,14,18,22,1556,0,3338,1764,2215742,107568,128,1,0,0,0,0.05809446776953794,0.763959\nmatrix,50,0.1,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.741920583997853,6.118782614607316,3.8812173853926843,1602,0,0,1019,0,519,0,1,8,0,2,1602,0,3352,1750,2175902,106714,128,2,0,0,0,0.06874259376786736,1.01525\nmatrix,50,5.0,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.969555207993835,4.22647251919164,5.77352748080836,1708,0,0,1192,65,1550,0,1,33,91,75,1552,0,3458,1815,2369674,110679,128,2,0,0,0,0.07676663600562589,1.033875\nmatrix,50,0.1,512,512,23,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.9237989999819547,5.738156419132624,4.261843580867376,1515,0,0,858,1,628,0,1,11,4,2,1510,0,3265,1751,2182127,106775,128,5,0,0,0,0.07041901257142857,1.020133\nmatrix,5,0.1,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,2.4711975420068484,6.789103547899816,3.210896452100184,1582,0,0,1016,0,525,0,1,11,2,3,1580,0,3332,1750,2178392,106714,128,1,0,0,0,0.05703149013440091,0.679542\nmatrix,5,5.0,512,512,97,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.7160148750117514,4.5148409154166655,5.4851590845833345,2824,0,0,1429,61,1550,0,66,46,91,75,2672,0,4574,1811,2364694,110435,128,1,0,0,0,0.06282925514519312,0.73\nmatrix,50,0.1,512,512,7,6,10,128,1200,300,2097152,e55728fadcfdd5b5c55a740130434835,e55728fadcfdd5b5c55a740130434835,ok,,3.343708499975037,5.01754743277569,4.98245256722431,2115,0,0,510,0,775,0,1,5,2,3,2113,0,3865,1750,2178392,106714,128,5,0,0,0,0.07779026479839862,1.036875\n","summary.csv":"delay_ms,loss_pct,send_window,successful_runs,failed_runs,mean_goodput_mbps,stdev_mbps,mean_retransmissions,mean_queue_drops,recommended\n5,0.1,4,3,0,2.908648109704997,0.325709914418774,2,0,False\n5,0.1,8,3,0,5.4695387922584215,1.055516580518032,2,0,False\n5,0.1,16,3,0,7.490419899004869,1.9435580874961682,2.3333333333333335,0,False\n5,0.1,32,3,0,7.651567797558016,1.8075484249628473,2.3333333333333335,0,False\n5,0.1,64,3,0,8.001305819145104,1.4966791807919515,2.3333333333333335,0,False\n5,0.1,128,3,0,8.749590239194594,0.8981455707318411,2.3333333333333335,0,True\n5,0.1,256,3,0,7.901984265767427,0.15614931397943677,531.3333333333334,528.3333333333334,False\n5,0.1,512,3,0,6.466746850631292,0.5494924047122065,1591.6666666666667,1589.6666666666667,False\n5,1.0,4,3,0,1.510668492867735,0.08200781720445298,20.333333333333332,0,False\n5,1.0,8,3,0,2.0123058170046715,0.10758820839878548,21.666666666666668,0,False\n5,1.0,16,3,0,2.501811821424718,0.2185274146911119,23.333333333333332,0,False\n5,1.0,32,3,0,2.9509025923522936,0.267154669757826,23.333333333333332,0,False\n5,1.0,64,3,0,3.960977904686927,0.22021400389357915,25,0,False\n5,1.0,128,3,0,5.845948424043014,0.5742183852007556,27.666666666666668,0,False\n5,1.0,256,3,0,6.674655689769798,0.5986884760150906,557.6666666666666,526.3333333333334,True\n5,1.0,512,3,0,5.788964520612058,0.2621652198318055,1694.6666666666667,1661.6666666666667,False\n5,5.0,4,3,0,0.5357796069678195,0.062364656632777404,109,0,False\n5,5.0,8,3,0,0.6776969526070492,0.058900718629944525,118,0,False\n5,5.0,16,3,0,0.8852487229721694,0.0626990074370635,127,0,False\n5,5.0,32,3,0,1.373481652523756,0.05010125941587447,130,0,False\n5,5.0,64,3,0,2.263349573728215,0.048989422823974574,146,0,False\n5,5.0,128,3,0,3.413959345962051,0.2160719462769156,159.66666666666666,0.3333333333333333,False\n5,5.0,256,3,0,4.407506613672527,0.4786526799908299,886.3333333333334,722,True\n5,5.0,512,3,0,4.115045117247714,0.34628510582977595,2723.3333333333335,2555,False\n20,0.1,4,3,0,0.8664639487863669,0.02395387085223886,2,0,False\n20,0.1,8,3,0,1.6840311790440174,0.09537301831038061,2,0,False\n20,0.1,16,3,0,3.200721751896813,0.3480353226151262,2.3333333333333335,0,False\n20,0.1,32,3,0,5.9130533587340945,1.2566315343692156,2.3333333333333335,0,False\n20,0.1,64,3,0,7.582962580627895,1.7116922406684862,2.3333333333333335,0,False\n20,0.1,128,3,0,8.246261365857432,1.1591632915713959,2.3333333333333335,0,True\n20,0.1,256,3,0,8.353488259104168,0.7161720353074417,406,403.3333333333333,False\n20,0.1,512,3,0,6.111997932449533,0.4546762081087831,1594,1591.3333333333333,False\n20,1.0,4,3,0,0.6868014577133491,0.017025953807875662,20.333333333333332,0,False\n20,1.0,8,3,0,1.1236070505533622,0.029103824134224014,21.666666666666668,0,False\n20,1.0,16,3,0,1.7498173032288054,0.10451488369151916,23.666666666666668,0,False\n20,1.0,32,3,0,2.495109761859341,0.20203596738098484,26.333333333333332,0,False\n20,1.0,64,3,0,3.488000036924799,0.24093954095165412,28,0,False\n20,1.0,128,3,0,5.11433187716566,0.6806349181062952,29.666666666666668,0.6666666666666666,False\n20,1.0,256,3,0,5.811274255257779,0.3414086237591312,569.3333333333334,536,True\n20,1.0,512,3,0,5.523894205340044,0.1791810913460346,1795.6666666666667,1762,False\n20,5.0,4,3,0,0.3794305568213665,0.0299509535048106,109.66666666666667,0,False\n20,5.0,8,3,0,0.546314470155781,0.03866191967725548,117,0,False\n20,5.0,16,3,0,0.7658984598503786,0.057049793528592255,129.33333333333334,0,False\n20,5.0,32,3,0,1.2423973101957375,0.05025090839384991,132.66666666666666,0,False\n20,5.0,64,3,0,2.014422311139728,0.006913254720906484,148,0,False\n20,5.0,128,3,0,3.0350405311645168,0.3250719160783278,159.33333333333334,0,False\n20,5.0,256,3,0,4.565898000775342,0.2775625727844983,702,538.6666666666666,True\n20,5.0,512,3,0,4.320920511086608,0.16068745157149816,2261.3333333333335,2099.6666666666665,False\n50,0.1,4,3,0,0.3680454766471752,0.004185488538704654,2,0,False\n50,0.1,8,3,0,0.725546322272274,0.018409312261293827,2,0,False\n50,0.1,16,3,0,1.4162763095965192,0.0642101140100685,2.3333333333333335,0,False\n50,0.1,32,3,0,2.7033757927645756,0.24148149131447672,2.3333333333333335,0,False\n50,0.1,64,3,0,4.944449857319211,0.7604383938493677,2.3333333333333335,0,False\n50,0.1,128,3,0,7.436630927002956,1.5565020012944013,2.3333333333333335,0,False\n50,0.1,256,3,0,7.948582123583992,0.8938467629480825,319,316,True\n50,0.1,512,3,0,5.624828822171876,0.5592960661408288,1744,1741.6666666666667,False\n50,1.0,4,3,0,0.33288500640529195,0.003889363321674775,20.333333333333332,0,False\n50,1.0,8,3,0,0.6080248897405173,0.007100704376203904,21.666666666666668,0,False\n50,1.0,16,3,0,1.0595599215802338,0.034530084253146874,24,0,False\n50,1.0,32,3,0,1.721478305738607,0.08129481175044595,26.333333333333332,0,False\n50,1.0,64,3,0,2.7498822087878905,0.15475919853083583,28.666666666666668,0,False\n50,1.0,128,3,0,4.389003570581265,0.564997341690142,28.333333333333332,0,False\n50,1.0,256,3,0,5.513620066505437,0.40751533928136546,469.6666666666667,435.6666666666667,True\n50,1.0,512,3,0,5.139007902103729,0.16355433749898424,1635.3333333333333,1601.3333333333333,False\n50,5.0,4,3,0,0.24243866770649025,0.011650912781277457,110,0,False\n50,5.0,8,3,0,0.3944555018871313,0.0191049875074699,117.66666666666667,0,False\n50,5.0,16,3,0,0.614468199807925,0.03079931236665333,127.66666666666667,0,False\n50,5.0,32,3,0,1.0274373234928713,0.03229681966292095,132.33333333333334,0,False\n50,5.0,64,3,0,1.71655050554624,0.004793398710693563,147.33333333333334,0,False\n50,5.0,128,3,0,2.694750243633117,0.17864586936328397,159.66666666666666,0,False\n50,5.0,256,3,0,4.167995774545561,0.29407465273682104,565.3333333333334,399.3333333333333,True\n50,5.0,512,3,0,4.126550531518034,0.14253764072067374,1802.6666666666667,1632.6666666666667,False\n","example.csv":"case,delay_ms,loss_pct,send_window,receive_window,seed,jobs,rate_mbps,queue_packets,payload_bytes,rto_ms,file_bytes,source_md5,received_md5,status,error,data_seconds,goodput_mbps,gap_mbps,data_retransmissions,start_retransmissions,fin_retransmissions,credit_stalls,duplicates,out_of_order,outside_window,credit_min,credit_increases,forward_random_drops,reverse_random_drops,forward_queue_drops,reverse_queue_drops,forward_offered,reverse_offered,forward_wire_bytes,reverse_wire_bytes,forward_peak_queue,reverse_peak_queue,fault_drops,fault_delays,fault_duplicates,mean_send_lag_ms,max_send_lag_ms\nexample-10mib,20,5,256,512,7,1,10,128,1200,300,10485760,6f9872b75dd5e4878461e4bab5b2076e,6f9872b75dd5e4878461e4bab5b2076e,ok,,17.433853041991824,4.811677590601968,5.188322409398032,3603,0,0,0,391,7873,0,11,268,488,487,2724,0,12344,9132,11973460,557016,128,2,0,0,0,0.0761904882151094,2.116658\n"};
+  for (const link of document.querySelectorAll('a[download]')) {
+    const name = link.getAttribute('href');
+    if (!(name in files)) continue;
+    link.download = name;
+    link.href = URL.createObjectURL(new Blob([files[name]], { type: 'text/csv;charset=utf-8' }));
+  }
+
+</script>
+</body>
+</html>
