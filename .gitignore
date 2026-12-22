@@ -8,3 +8,5 @@ __pycache__/
 .env.*
 *.pptx
 /results/AI辅助开发记录-待核对.md
+
+/实验演示.mp4

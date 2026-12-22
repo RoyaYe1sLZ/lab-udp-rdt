@@ -4,7 +4,7 @@
 
 这项国科大计算机网络实验用 Python 在 UDP 上实现可靠文件传输。你可以先故意丢掉第一个包，观察接收窗口如何收缩，再用同一套程序跑完 216 次传输，看看在哪些条件下扩大窗口还有收益。
 
-[实验报告 · Markdown](./实验报告-基于UDP的可靠数据传输.md) · [实验报告 · PDF](./实验报告-基于UDP的可靠数据传输-代码讲解版.pdf) · [原始数据](./results/matrix.csv) · [统计结果](./results/summary.csv) · [开发记录](./session.md)
+[实验报告 · Markdown](./202628016029023李卓-基于UDP的可靠数据传输实验报告.md) · [实验报告 · PDF](./202628016029023李卓-基于UDP的可靠数据传输实验报告.pdf) · [原始数据](./results/matrix.csv) · [统计结果](./results/summary.csv) · [开发记录](./session.md)
 
 ![三种单向延迟下，发送窗口与有效吞吐量的关系](./results/goodput.png)
 
